@@ -5,10 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Arcane Bridge Zone Mode</title>
     <style>
-      :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+      :root {
+        --zone-alpha: 1;
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+      }
       * { box-sizing: border-box; }
-      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; user-select: none; }
-      body {
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; user-select: none; background: transparent; }
+      #sheet {
+        position: fixed; inset: 0; pointer-events: none; opacity: var(--zone-alpha);
         background-color: rgba(5, 11, 17, .76);
         background-image:
           linear-gradient(45deg, rgba(83, 154, 190, .10) 25%, transparent 25%),
@@ -27,6 +32,7 @@
         background: rgba(31, 137, 184, .25);
         box-shadow: inset 0 0 30px rgba(27, 177, 235, .15), 0 8px 30px rgba(0, 0, 0, .35);
         cursor: move;
+        opacity: var(--zone-alpha);
       }
       .zone.selected { border-color: #f4c95d; background: rgba(244, 201, 93, .20); }
       .zone-number {
@@ -57,7 +63,30 @@
         color: #dff7ff; border: 1px solid #31556a; border-radius: 6px; background: #112633;
       }
       select:disabled { opacity: .4; }
-      #hint { position: fixed; left: 18px; bottom: 16px; color: rgba(215,240,250,.7); font-size: 12px; }
+      #opacity-control {
+        position: fixed; z-index: 1000; top: 8px; right: 8px;
+        display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+        border: 1px solid rgba(100, 205, 245, .45); border-radius: 6px;
+        background: rgba(7, 15, 22, .94); color: #9edcf3; font-size: 11px;
+      }
+      #opacity-control input {
+        -webkit-appearance: none; appearance: none;
+        width: 72px; height: 10px; margin: 0; background: transparent; cursor: pointer;
+      }
+      #opacity-control input::-webkit-slider-runnable-track {
+        height: 2px; background: #3d6a80; border-radius: 2px;
+      }
+      #opacity-control input::-webkit-slider-thumb {
+        -webkit-appearance: none; width: 10px; height: 10px; margin-top: -4px;
+        background: #f4c95d; border: none; border-radius: 50%;
+      }
+      #opacity-control input::-moz-range-track {
+        height: 2px; background: #3d6a80; border: none; border-radius: 2px;
+      }
+      #opacity-control input::-moz-range-thumb {
+        width: 10px; height: 10px; background: #f4c95d; border: none; border-radius: 50%;
+      }
+      #hint { position: fixed; left: 18px; bottom: 16px; color: rgba(215,240,250,.7); font-size: 12px; opacity: var(--zone-alpha); }
       #grid-popover {
         position: fixed; z-index: 1100; top: 70px; left: 50%; transform: translateX(-50%);
         width: 280px; padding: 14px; border: 1px solid rgba(100, 205, 245, .45);
@@ -74,6 +103,7 @@
     </style>
   </head>
   <body>
+    <div id="sheet"></div>
     <div id="canvas"></div>
     <div id="toolbar">
       <span id="display-name"></span>
@@ -85,6 +115,7 @@
       <button id="cancel">Cancel</button>
       <button id="done" class="primary">Done</button>
     </div>
+    <label id="opacity-control">Opacity <input id="opacity" type="range" min="0" max="100" value="100" /></label>
     <div id="grid-popover" hidden>
       <div class="grid-field"><label for="grid-columns">Columns</label><input id="grid-columns" type="number" min="1" max="12" value="2" /></div>
       <div class="grid-field"><label for="grid-rows">Rows</label><input id="grid-rows" type="number" min="1" max="12" value="2" /></div>
@@ -113,6 +144,9 @@
       const viewPicker = document.querySelector("#view-picker");
       const hint = document.querySelector("#hint");
       const gridPopover = document.querySelector("#grid-popover");
+      const toolbar = document.querySelector("#toolbar");
+      const opacityInput = document.querySelector("#opacity");
+      const opacityControl = document.querySelector("#opacity-control");
       let zones = [];
       let apps = [];
       let assignedViewIds = new Set();
@@ -124,6 +158,24 @@
       const TRADER_WATCH = "__trader_watch";
 
       const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+      function zoneAlpha() {
+        return clamp(Number(opacityInput.value) || 0, 0, 100) / 100;
+      }
+      function controlRects() {
+        return [toolbar, opacityControl, gridPopover.hidden ? null : gridPopover].filter(Boolean).map((element) => {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+        }).filter((rect) => rect.width > 0 && rect.height > 0);
+      }
+      function syncClickThrough() {
+        const enabled = zoneAlpha() === 0;
+        canvas.style.pointerEvents = enabled ? "none" : "auto";
+        invoke("zone_mode_click_through", { enabled, controls: enabled ? controlRects() : [] }).catch(console.error);
+      }
+      function applyZoneOpacity() {
+        document.documentElement.style.setProperty("--zone-alpha", String(zoneAlpha()));
+        syncClickThrough();
+      }
       const selected = () => zones.find((zone) => zone.id === selectedId);
       const sync = () => invoke("zone_mode_update", { zones }).catch(console.error);
 
@@ -186,6 +238,7 @@
         selectedId = zones[0]?.id || null;
         gridPopover.hidden = true;
         render();
+        syncClickThrough();
         await sync();
         await Promise.all(removedViews.map((zone) => closeView(zone.viewId, zone.appId)));
         hint.textContent = `Applied ${columns} × ${rows} full-screen grid${gap ? ` with ${gap}px gaps` : ""}`;
@@ -394,8 +447,10 @@
         await sync();
         await Promise.all(removedViews.map((zone) => closeView(zone.viewId, zone.appId)));
       });
-      document.querySelector("#grid-open").addEventListener("click", () => { gridPopover.hidden = !gridPopover.hidden; });
-      document.querySelector("#grid-cancel").addEventListener("click", () => { gridPopover.hidden = true; });
+      document.querySelector("#grid-open").addEventListener("click", () => { gridPopover.hidden = !gridPopover.hidden; syncClickThrough(); });
+      document.querySelector("#grid-cancel").addEventListener("click", () => { gridPopover.hidden = true; syncClickThrough(); });
+      opacityInput.addEventListener("input", applyZoneOpacity);
+      addEventListener("resize", () => syncClickThrough());
       document.querySelector("#grid-apply").addEventListener("click", applyFullScreenGrid);
       document.querySelector("#cancel").addEventListener("click", () => invoke("zone_mode_cancel"));
       document.querySelector("#done").addEventListener("click", async () => {

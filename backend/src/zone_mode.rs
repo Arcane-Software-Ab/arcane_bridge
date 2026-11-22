@@ -512,7 +512,184 @@ pub fn hydrate_guilds_views(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+const CONTROL_SLOP_PX: f64 = 16.0;
+
+struct ClickThroughMonitor {
+    controls: HashMap<String, Vec<ControlRect>>,
+    ignoring: HashMap<String, bool>,
+    running: bool,
+    generation: u64,
+}
+
+static CLICK_THROUGH: LazyLock<Mutex<ClickThroughMonitor>> = LazyLock::new(|| {
+    Mutex::new(ClickThroughMonitor {
+        controls: HashMap::new(),
+        ignoring: HashMap::new(),
+        running: false,
+        generation: 0,
+    })
+});
+
+fn cursor_hits_control(
+    cursor_x: f64,
+    cursor_y: f64,
+    origin_x: f64,
+    origin_y: f64,
+    scale: f64,
+    control: &ControlRect,
+) -> bool {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let left = origin_x + (control.x - CONTROL_SLOP_PX) * scale;
+    let top = origin_y + (control.y - CONTROL_SLOP_PX) * scale;
+    let right = origin_x + (control.x + control.width + CONTROL_SLOP_PX) * scale;
+    let bottom = origin_y + (control.y + control.height + CONTROL_SLOP_PX) * scale;
+    cursor_x >= left && cursor_x <= right && cursor_y >= top && cursor_y <= bottom
+}
+
+fn cursor_hits_any_control(
+    cursor_x: f64,
+    cursor_y: f64,
+    origin_x: f64,
+    origin_y: f64,
+    scale: f64,
+    controls: &[ControlRect],
+) -> bool {
+    controls.iter().any(|control| {
+        cursor_hits_control(cursor_x, cursor_y, origin_x, origin_y, scale, control)
+    })
+}
+
+fn window_cursor_over_controls(
+    window: &tauri::WebviewWindow,
+    controls: &[ControlRect],
+) -> Result<bool, String> {
+    let cursor = window
+        .cursor_position()
+        .map_err(|error| error.to_string())?;
+    let origin = window.inner_position().map_err(|error| error.to_string())?;
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    Ok(cursor_hits_any_control(
+        cursor.x,
+        cursor.y,
+        origin.x as f64,
+        origin.y as f64,
+        scale,
+        controls,
+    ))
+}
+
+fn stop_click_through(app: &AppHandle) {
+    let labels = {
+        let Ok(mut state) = CLICK_THROUGH.lock() else {
+            return;
+        };
+        state.generation = state.generation.wrapping_add(1);
+        state.running = false;
+        state.ignoring.clear();
+        let labels: Vec<String> = state.controls.keys().cloned().collect();
+        state.controls.clear();
+        labels
+    };
+    for label in labels {
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.set_ignore_cursor_events(false);
+        }
+    }
+}
+
+fn sync_click_through_windows(app: &AppHandle, generation: u64) {
+    let controls = {
+        let Ok(state) = CLICK_THROUGH.lock() else {
+            return;
+        };
+        if state.generation != generation {
+            return;
+        }
+        state.controls.clone()
+    };
+    for (label, rects) in controls {
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        let over_control = match window_cursor_over_controls(&window, &rects) {
+            Ok(over) => over,
+            Err(error) => {
+                static LOGGED: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if !LOGGED.swap(true, Ordering::Relaxed) {
+                    eprintln!("[arcane-bridge] Zone Mode click-through cursor: {error}");
+                }
+                continue;
+            }
+        };
+        let ignore = !over_control;
+        let mut state = match CLICK_THROUGH.lock() {
+            Ok(state) => state,
+            Err(_) => return,
+        };
+        if state.generation != generation || !state.controls.contains_key(&label) {
+            continue;
+        }
+        if state.ignoring.get(&label).copied() == Some(ignore) {
+            continue;
+        }
+        match window.set_ignore_cursor_events(ignore) {
+            Ok(()) => {
+                state.ignoring.insert(label, ignore);
+            }
+            Err(error) => {
+                eprintln!("[arcane-bridge] Zone Mode click-through: {error}");
+            }
+        }
+    }
+}
+
+fn ensure_click_through_poller(app: &AppHandle) {
+    let generation = {
+        let Ok(mut state) = CLICK_THROUGH.lock() else {
+            return;
+        };
+        if state.running {
+            return;
+        }
+        state.running = true;
+        state.generation
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while CLICK_THROUGH
+            .lock()
+            .map(|state| state.running && state.generation == generation)
+            .unwrap_or(false)
+        {
+            std::thread::sleep(Duration::from_millis(32));
+            let still_running = CLICK_THROUGH
+                .lock()
+                .map(|state| state.running && state.generation == generation)
+                .unwrap_or(false);
+            if !still_running {
+                break;
+            }
+            sync_click_through_windows(&app, generation);
+        }
+    });
+}
+
 fn close_overlays(app: &AppHandle) {
+    stop_click_through(app);
     let overlays: Vec<_> = app
         .webview_windows()
         .into_values()
@@ -970,6 +1147,48 @@ pub fn zone_mode_close_view(
 }
 
 #[tauri::command]
+pub fn zone_mode_click_through(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    enabled: bool,
+    controls: Vec<ControlRect>,
+) -> Result<(), String> {
+    let label = window.label().to_string();
+    if !label.starts_with(ZONE_LABEL_PREFIX) {
+        return Err("unknown Zone Mode overlay".to_string());
+    }
+    if enabled && controls.is_empty() {
+        return Ok(());
+    }
+    {
+        let mut state = CLICK_THROUGH.lock().map_err(|error| error.to_string())?;
+        if enabled {
+            state.controls.insert(label.clone(), controls.clone());
+        } else {
+            state.controls.remove(&label);
+            state.ignoring.remove(&label);
+        }
+    }
+    if !enabled {
+        window
+            .set_ignore_cursor_events(false)
+            .map_err(|error| format!("disable Zone Mode click-through: {error}"))?;
+        return Ok(());
+    }
+    ensure_click_through_poller(&app);
+    let ignore = !window_cursor_over_controls(&window, &controls)?;
+    window
+        .set_ignore_cursor_events(ignore)
+        .map_err(|error| format!("enable Zone Mode click-through: {error}"))?;
+    if let Ok(mut state) = CLICK_THROUGH.lock() {
+        if state.controls.contains_key(&label) {
+            state.ignoring.insert(label, ignore);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn zone_mode_cancel(app: AppHandle, state: tauri::State<'_, ZoneModeState>) {
     if let Ok(mut sessions) = state.0.lock() {
         sessions.clear();
@@ -1001,4 +1220,38 @@ pub fn zone_mode_finish(
     eprintln!("[arcane-bridge] Zone Mode finished: {placed:?}");
     close_overlays_after_ipc(&app);
     Ok(placed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cursor_hits_any_control, ControlRect};
+
+    fn toolbar() -> ControlRect {
+        ControlRect {
+            x: 400.0,
+            y: 18.0,
+            width: 640.0,
+            height: 48.0,
+        }
+    }
+
+    #[test]
+    fn cursor_over_toolbar_keeps_the_controls() {
+        let hit = cursor_hits_any_control(900.0, 40.0, 0.0, 0.0, 1.0, &[toolbar()]);
+        assert!(hit);
+    }
+
+    #[test]
+    fn cursor_outside_toolbar_passes_through() {
+        let hit = cursor_hits_any_control(40.0, 400.0, 0.0, 0.0, 1.0, &[toolbar()]);
+        assert!(!hit);
+    }
+
+    #[test]
+    fn retina_scale_uses_physical_pixels() {
+        let hit = cursor_hits_any_control(1800.0, 80.0, 0.0, 0.0, 2.0, &[toolbar()]);
+        assert!(hit);
+        let miss = cursor_hits_any_control(1800.0, 400.0, 0.0, 0.0, 2.0, &[toolbar()]);
+        assert!(!miss);
+    }
 }

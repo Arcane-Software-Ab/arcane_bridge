@@ -37,7 +37,7 @@ pub async fn check_and_install(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(())
+    app.restart();
 }
 
 /// Boot check, then poll once per hour. Silent when already up to date.

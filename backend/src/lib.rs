@@ -216,6 +216,7 @@ pub fn run() {
             zone_mode::zone_mode_place,
             zone_mode::zone_mode_close_view,
             zone_mode::zone_mode_cancel,
+            zone_mode::zone_mode_click_through,
             zone_mode::zone_mode_finish
         ])
         .setup(|app| {

@@ -50,7 +50,8 @@
         border: 1px solid rgba(100, 205, 245, .45); border-radius: 9px;
         background: rgba(7, 15, 22, .94); box-shadow: 0 12px 34px rgba(0,0,0,.45);
       }
-      #display-name { padding: 0 10px; color: #9edcf3; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+      #display-name { padding: 0 10px; color: #9edcf3; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; cursor: grab; }
+      #display-name.dragging { cursor: grabbing; }
       button {
         border: 1px solid #31556a; border-radius: 6px; padding: 7px 12px;
         color: #dff7ff; background: #112633; cursor: pointer;
@@ -136,7 +137,6 @@
       };
       workArea.right = workArea.left + workArea.width;
       workArea.bottom = workArea.top + workArea.height;
-      document.querySelector("#display-name").textContent = displayId.replace("-", " ");
 
       const canvas = document.querySelector("#canvas");
       const deleteButton = document.querySelector("#delete");
@@ -147,6 +147,8 @@
       const toolbar = document.querySelector("#toolbar");
       const opacityInput = document.querySelector("#opacity");
       const opacityControl = document.querySelector("#opacity-control");
+      const displayName = document.querySelector("#display-name");
+      displayName.textContent = displayId.replace("-", " ");
       let zones = [];
       let apps = [];
       let assignedViewIds = new Set();
@@ -172,6 +174,51 @@
         canvas.style.pointerEvents = enabled ? "none" : "auto";
         invoke("zone_mode_click_through", { enabled, controls: enabled ? controlRects() : [] }).catch(console.error);
       }
+      function placeGridPopover() {
+        if (gridPopover.hidden) return;
+        const bar = toolbar.getBoundingClientRect();
+        const popWidth = gridPopover.offsetWidth || 280;
+        const popHeight = gridPopover.offsetHeight || 160;
+        const left = clamp(bar.left + (bar.width - popWidth) / 2, 8, Math.max(8, innerWidth - popWidth - 8));
+        let top = bar.bottom + 8;
+        if (top + popHeight > innerHeight - 8) top = Math.max(8, bar.top - popHeight - 8);
+        gridPopover.style.left = `${left}px`;
+        gridPopover.style.top = `${top}px`;
+        gridPopover.style.transform = "none";
+      }
+      function placeToolbar(left, top) {
+        const width = toolbar.offsetWidth;
+        const height = toolbar.offsetHeight;
+        toolbar.style.left = `${clamp(left, 0, Math.max(0, innerWidth - width))}px`;
+        toolbar.style.top = `${clamp(top, 0, Math.max(0, innerHeight - height))}px`;
+        toolbar.style.transform = "none";
+        placeGridPopover();
+      }
+      let toolbarDrag = null;
+      displayName.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        const bar = toolbar.getBoundingClientRect();
+        toolbarDrag = {
+          pointerId: event.pointerId,
+          offsetX: event.clientX - bar.left,
+          offsetY: event.clientY - bar.top,
+        };
+        displayName.classList.add("dragging");
+        displayName.setPointerCapture(event.pointerId);
+      });
+      displayName.addEventListener("pointermove", (event) => {
+        if (!toolbarDrag || event.pointerId !== toolbarDrag.pointerId) return;
+        placeToolbar(event.clientX - toolbarDrag.offsetX, event.clientY - toolbarDrag.offsetY);
+        syncClickThrough();
+      });
+      function endToolbarDrag(event) {
+        if (!toolbarDrag || event.pointerId !== toolbarDrag.pointerId) return;
+        toolbarDrag = null;
+        displayName.classList.remove("dragging");
+        syncClickThrough();
+      }
+      displayName.addEventListener("pointerup", endToolbarDrag);
+      displayName.addEventListener("pointercancel", endToolbarDrag);
       function applyZoneOpacity() {
         document.documentElement.style.setProperty("--zone-alpha", String(zoneAlpha()));
         syncClickThrough();
@@ -447,10 +494,18 @@
         await sync();
         await Promise.all(removedViews.map((zone) => closeView(zone.viewId, zone.appId)));
       });
-      document.querySelector("#grid-open").addEventListener("click", () => { gridPopover.hidden = !gridPopover.hidden; syncClickThrough(); });
+      document.querySelector("#grid-open").addEventListener("click", () => {
+        gridPopover.hidden = !gridPopover.hidden;
+        placeGridPopover();
+        syncClickThrough();
+      });
       document.querySelector("#grid-cancel").addEventListener("click", () => { gridPopover.hidden = true; syncClickThrough(); });
       opacityInput.addEventListener("input", applyZoneOpacity);
-      addEventListener("resize", () => syncClickThrough());
+      addEventListener("resize", () => {
+        const bar = toolbar.getBoundingClientRect();
+        if (toolbar.style.transform === "none") placeToolbar(bar.left, bar.top);
+        syncClickThrough();
+      });
       document.querySelector("#grid-apply").addEventListener("click", applyFullScreenGrid);
       document.querySelector("#cancel").addEventListener("click", () => invoke("zone_mode_cancel"));
       document.querySelector("#done").addEventListener("click", async () => {

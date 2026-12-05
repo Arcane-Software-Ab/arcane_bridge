@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Arcane Bridge</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0d0f12;
+        color: #ccc;
+        font: 500 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-variant-numeric: tabular-nums;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-user-drag: none;
+        -webkit-touch-callout: none;
+      }
+
+      ::selection {
+        background: transparent;
+      }
+
+      body {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-sizing: border-box;
+        --temp-a: #888888;
+        --temp-b: #f1f0ec;
+      }
+
+      body[data-monitor="on"][data-edge="top"] {
+        padding-bottom: 2px;
+      }
+
+      body[data-monitor="on"][data-edge="bottom"] {
+        padding-top: 2px;
+      }
+
+      #edge-line {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 1px;
+        background: #2a3140;
+        pointer-events: none;
+      }
+
+      body[data-edge="bottom"] #edge-line {
+        bottom: auto;
+        top: 0;
+      }
+
+      body[data-monitor="on"] #edge-line {
+        height: 2px;
+        background: linear-gradient(to right, var(--temp-a) 0%, var(--temp-b) 50%, var(--temp-a) 100%);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-left: 10px;
+        min-width: 0;
+        flex-shrink: 0;
+      }
+
+      .brand[hidden] {
+        display: none;
+      }
+
+      #infobar {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        padding: 0 14px;
+        overflow: hidden;
+      }
+
+      #infobar.open {
+        cursor: pointer;
+      }
+
+      #infobar[hidden] {
+        display: none;
+      }
+
+      #infobar-item {
+        width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #c5ccd6;
+        font-weight: 600;
+      }
+
+      #infobar-item[data-impact="High impact"] {
+        color: #f2cc60;
+      }
+
+      #infobar-item.slide-in {
+        animation: infobar-in 0.6s ease-out forwards;
+      }
+
+      #infobar-item.slide-out {
+        animation: infobar-out 0.6s ease-in forwards;
+      }
+
+      @keyframes infobar-in {
+        0% {
+          transform: translateX(100%);
+          opacity: 0;
+        }
+        100% {
+          transform: translateX(0);
+          opacity: 1;
+        }
+      }
+
+      @keyframes infobar-out {
+        0% {
+          transform: translateX(0);
+          opacity: 1;
+        }
+        100% {
+          transform: translateX(-100%);
+          opacity: 0;
+        }
+      }
+
+      .brand img {
+        width: 16px;
+        height: 16px;
+        object-fit: contain;
+        flex-shrink: 0;
+      }
+
+      .brand span {
+        white-space: nowrap;
+      }
+
+      .sections {
+        display: flex;
+        align-items: center;
+        height: 100%;
+        gap: 12px;
+        padding-right: 10px;
+        flex-shrink: 0;
+      }
+
+      .section {
+        display: flex;
+        align-items: center;
+        height: 16px;
+        line-height: 16px;
+        cursor: grab;
+      }
+
+      .section.dragging {
+        position: relative;
+        z-index: 2;
+        cursor: grabbing;
+        opacity: 0.9;
+      }
+
+      #session-label {
+        color: #fff;
+        font-weight: 700;
+        letter-spacing: 1px;
+        white-space: nowrap;
+      }
+
+      #session-label[hidden],
+      .section[hidden] {
+        display: none;
+      }
+
+      .quote {
+        gap: 6px;
+        white-space: nowrap;
+      }
+
+      .quote-name {
+        font-weight: 700;
+      }
+
+      .quote-name.spy {
+        color: #8d6cff;
+      }
+
+      .quote-name.iwm {
+        color: #d5a94d;
+      }
+
+      .quote-delta {
+        font-weight: 700;
+      }
+
+      .quote-delta.up {
+        color: #55c98c;
+      }
+
+      .quote-delta.down {
+        color: #ef6d75;
+      }
+
+      #ny-clock {
+        color: #f04444;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 16px;
+        text-shadow: 0 0 12px rgba(240, 68, 68, 0.2);
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="edge-line"></div>
+    <div class="brand">
+      <img src="icon.png" alt="" />
+      <span>Arcane Bridge</span>
+    </div>
+    <div id="infobar" hidden>
+      <div id="infobar-item"></div>
+    </div>
+    <div class="sections" id="sections">
+      <div class="section" data-section="session" id="session-label" hidden>MARKET CLOSED</div>
+      <div class="section" data-section="clock" id="ny-clock">12:00:00 PM</div>
+      <div class="section quote" data-section="market" id="market-quote" hidden>
+        <span class="quote-name spy">SPY</span>
+        <span class="quote-delta" data-leg="spy">—</span>
+        <span class="quote-name iwm">IWM</span>
+        <span class="quote-delta" data-leg="iwm">—</span>
+      </div>
+      <div class="section quote" data-section="relative" id="relative-quote" hidden>
+        <span class="quote-delta" data-leg="relative">—</span>
+      </div>
+    </div>
+    <script>
+      function easternHour(now) {
+        const nyTime = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+        return nyTime.getHours() + nyTime.getMinutes() / 60;
+      }
+
+      // Same Eastern windows as Monitor's main frame.
+      function sessionName(hour) {
+        if (hour >= 4 && hour < 9.5) return "PRE MARKET";
+        if (hour >= 9.5 && hour < 16) return "OPEN MARKET";
+        if (hour >= 16 && hour < 20) return "POST MARKET";
+        return "MARKET CLOSED";
+      }
+
+      function updateNYClock() {
+        const el = document.getElementById("ny-clock");
+        if (!el) return;
+        const now = new Date();
+        const nyTime = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+        el.textContent = nyTime.toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: true,
+        });
+      }
+
+      function updateSession() {
+        const el = document.getElementById("session-label");
+        if (!el) return;
+        const show = document.body.dataset.session === "on";
+        el.hidden = !show;
+        if (show) el.textContent = sessionName(easternHour(new Date()));
+        if (window.reportMenuBarRects) window.reportMenuBarRects();
+      }
+      window.updateSession = updateSession;
+
+      const TEMP_COLORS = {
+        hot: ["#ff4444", "#ff6666"],
+        warm: ["#ff8844", "#ffaa66"],
+        cool: ["#4488ff", "#66aaff"],
+        cold: ["#4444ff", "#4488ff"],
+        normal: ["#888888", "#f1f0ec"],
+      };
+
+      function setMarketTemp(name) {
+        const colors = TEMP_COLORS[name] || TEMP_COLORS.normal;
+        document.body.style.setProperty("--temp-a", colors[0]);
+        document.body.style.setProperty("--temp-b", colors[1]);
+      }
+      window.setMarketTemp = setMarketTemp;
+
+      const SECTION_ORDER = ["session", "clock", "market", "relative"];
+
+      function formatDelta(value) {
+        if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+        const abs = Math.abs(value).toFixed(2);
+        if (value > 0) return `+${abs}%`;
+        if (value < 0) return `−${abs}%`;
+        return "0.00%";
+      }
+
+      function paintDelta(selector, value) {
+        const delta = document.querySelector(selector);
+        if (!delta) return;
+        delta.textContent = formatDelta(value);
+        delta.classList.remove("up", "down");
+        if (typeof value === "number" && value > 0) delta.classList.add("up");
+        if (typeof value === "number" && value < 0) delta.classList.add("down");
+      }
+
+      function setGlassQuotes(state) {
+        const market = document.getElementById("market-quote");
+        const relative = document.getElementById("relative-quote");
+        if (market) market.hidden = !state.on;
+        if (relative) relative.hidden = !state.relativeOn;
+        paintDelta("#market-quote [data-leg='spy']", state.spy);
+        paintDelta("#market-quote [data-leg='iwm']", state.iwm);
+        paintDelta("#relative-quote [data-leg='relative']", state.relative);
+        if (window.reportMenuBarRects) window.reportMenuBarRects();
+      }
+      window.setGlassQuotes = setGlassQuotes;
+
+      const seenStories = new Set();
+      const storyQueue = [];
+      let storyTimer = null;
+      let storyPlaying = false;
+      let currentPost = null;
+
+      function paintStory(story, slide) {
+        const item = document.getElementById("infobar-item");
+        if (!item) return;
+        const apply = () => {
+          item.classList.remove("slide-in", "slide-out");
+          const bar = document.getElementById("infobar");
+          if (!story) {
+            currentPost = null;
+            if (bar) bar.classList.remove("open");
+            item.textContent = "";
+            item.removeAttribute("data-impact");
+            return;
+          }
+          currentPost = story;
+          if (bar) bar.classList.add("open");
+          item.textContent = story.text || story.headline || "";
+          item.dataset.impact = story.impact || "";
+          if (slide) {
+            void item.offsetWidth;
+            item.classList.add("slide-in");
+          }
+          if (window.reportMenuBarRects) window.reportMenuBarRects();
+        };
+        if (slide && item.textContent) {
+          item.classList.remove("slide-in");
+          item.classList.add("slide-out");
+          item.addEventListener(
+            "animationend",
+            function done() {
+              item.removeEventListener("animationend", done);
+              apply();
+            },
+            { once: true }
+          );
+          return;
+        }
+        apply();
+      }
+
+      function playNextStory() {
+        storyTimer = null;
+        const story = storyQueue.shift();
+        if (!story) {
+          paintStory(null, true);
+          storyPlaying = false;
+          return;
+        }
+        paintStory(story, true);
+        playStoryAlert();
+        storyTimer = window.setTimeout(playNextStory, 15000);
+      }
+
+      function setGlassStories(stories) {
+        const incoming = Array.isArray(stories) ? stories : [];
+        for (const story of incoming) {
+          const text = story && (story.text || story.headline) ? String(story.text || story.headline).trim() : "";
+          if (!text || seenStories.has(text)) continue;
+          seenStories.add(text);
+          storyQueue.push({
+            app: story.app || "glass",
+            text,
+            kind: story.kind || "story",
+            id: story.id || text,
+            impact: story.impact || "",
+          });
+        }
+        if (!storyPlaying && storyQueue.length) {
+          storyPlaying = true;
+          playNextStory();
+        }
+      }
+      window.setGlassStories = setGlassStories;
+
+      document.getElementById("infobar").addEventListener("click", () => {
+        if (!currentPost || !currentPost.app || !currentPost.id) return;
+        const invoke = tauriInvoke();
+        if (!invoke) return;
+        invoke("menu_bar_open_post", {
+          source: currentPost.app,
+          kind: currentPost.kind,
+          id: currentPost.id,
+        }).catch(console.error);
+      });
+
+      function playStoryAlert() {
+        if (document.body.dataset.alert === "off") return;
+        const audio = new Audio("metal.mp3");
+        audio.volume = 1;
+        audio.play().catch(() => undefined);
+      }
+
+      function applyChrome() {
+        const brand = document.querySelector(".brand");
+        const clock = document.getElementById("ny-clock");
+        const infobar = document.getElementById("infobar");
+        if (brand) brand.hidden = document.body.dataset.label !== "on";
+        if (clock) clock.hidden = document.body.dataset.clock !== "on";
+        if (infobar) infobar.hidden = document.body.dataset.infobar !== "on";
+        if (window.reportMenuBarRects) window.reportMenuBarRects();
+      }
+      window.applyChrome = applyChrome;
+
+      function normalizeOrder(order) {
+        const kept = [];
+        for (const id of order) {
+          if (SECTION_ORDER.includes(id) && !kept.includes(id)) kept.push(id);
+        }
+        for (const id of SECTION_ORDER) {
+          if (!kept.includes(id)) kept.push(id);
+        }
+        return kept;
+      }
+
+      function applyOrder(order) {
+        const root = document.getElementById("sections");
+        for (const id of normalizeOrder(order)) {
+          const el = root.querySelector(`[data-section="${id}"]`);
+          if (el) root.appendChild(el);
+        }
+      }
+
+      function currentOrder() {
+        return [...document.querySelectorAll("#sections [data-section]")].map(
+          (el) => el.dataset.section
+        );
+      }
+
+      function tauriInvoke() {
+        return window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+      }
+
+      function reportRects() {
+        const invoke = tauriInvoke();
+        if (!invoke) return;
+        const rects = [...document.querySelectorAll("#sections [data-section]")]
+          .filter((el) => !el.hidden)
+          .map((el) => {
+            const rect = el.getBoundingClientRect();
+            return { x: rect.left, y: rect.top, width: rect.width, height: rect.height, cursor: "grab" };
+          });
+        const bar = document.getElementById("infobar");
+        if (bar && !bar.hidden && bar.classList.contains("open")) {
+          const rect = bar.getBoundingClientRect();
+          rects.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, cursor: "pointer" });
+        }
+        invoke("menu_bar_section_rects", { rects }).catch(console.error);
+      }
+      window.reportMenuBarRects = reportRects;
+
+      let drag = null;
+      let orderAtStart = "";
+
+      function placeDragged(clientX) {
+        const section = drag.section;
+        section.style.transform = "";
+        const layout = section.getBoundingClientRect();
+        section.style.transform = `translateX(${clientX - drag.grab - layout.left}px)`;
+        const root = document.getElementById("sections");
+        const hit = [...root.children].find((el) => {
+          if (el === section || el.hidden || !el.dataset.section) return false;
+          const rect = el.getBoundingClientRect();
+          return clientX >= rect.left && clientX <= rect.right;
+        });
+        if (!hit) return;
+        const rect = hit.getBoundingClientRect();
+        if (clientX < rect.left + rect.width / 2) hit.before(section);
+        else hit.after(section);
+        section.style.transform = "";
+        const next = section.getBoundingClientRect();
+        section.style.transform = `translateX(${clientX - drag.grab - next.left}px)`;
+      }
+
+      document.addEventListener("selectstart", (event) => event.preventDefault());
+      document.addEventListener("dragstart", (event) => event.preventDefault());
+
+      document.getElementById("sections").addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        const section = event.target.closest("[data-section]");
+        if (!section || section.hidden || event.button !== 0) return;
+        const rect = section.getBoundingClientRect();
+        drag = { section, pointerId: event.pointerId, grab: event.clientX - rect.left };
+        orderAtStart = currentOrder().join(",");
+        section.classList.add("dragging");
+        if (section.setPointerCapture) section.setPointerCapture(event.pointerId);
+      });
+
+      window.addEventListener("pointermove", (event) => {
+        if (!drag || event.pointerId !== drag.pointerId || (event.buttons & 1) === 0) return;
+        placeDragged(event.clientX);
+      });
+
+      function endDrag(event) {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        drag.section.style.transform = "";
+        drag.section.classList.remove("dragging");
+        drag = null;
+        const order = currentOrder();
+        const invoke = tauriInvoke();
+        if (invoke && order.join(",") !== orderAtStart) {
+          invoke("menu_bar_set_section_order", { order }).catch(console.error);
+        }
+        reportRects();
+      }
+
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
+
+      const params = new URLSearchParams(location.search);
+      applyOrder((params.get("order") || "").split(",").filter(Boolean));
+      function queryNumber(name) {
+        const value = Number(params.get(name));
+        return Number.isFinite(value) && params.get(name) !== "null" ? value : null;
+      }
+      setGlassQuotes({
+        on: params.get("market") === "on",
+        relativeOn: params.get("relative") === "on",
+        spy: queryNumber("spyChange"),
+        iwm: queryNumber("iwmChange"),
+        relative: queryNumber("relativeChange"),
+      });
+      document.body.dataset.edge = params.get("edge") === "bottom" ? "bottom" : "top";
+      document.body.dataset.session = params.get("session") === "on" ? "on" : "off";
+      document.body.dataset.monitor = params.get("monitor") === "on" ? "on" : "off";
+      document.body.dataset.label = params.get("label") === "off" ? "off" : "on";
+      document.body.dataset.clock = params.get("clock") === "off" ? "off" : "on";
+      document.body.dataset.infobar = params.get("infobar") === "off" ? "off" : "on";
+      document.body.dataset.alert = params.get("alert") === "off" ? "off" : "on";
+      setMarketTemp(params.get("temp") || "normal");
+      applyChrome();
+
+      updateNYClock();
+      updateSession();
+      requestAnimationFrame(reportRects);
+      const delay = 1000 - new Date().getMilliseconds();
+      setTimeout(() => {
+        updateNYClock();
+        updateSession();
+        setInterval(() => {
+          updateNYClock();
+          updateSession();
+        }, 1000);
+      }, delay);
+    </script>
+  </body>
+</html>

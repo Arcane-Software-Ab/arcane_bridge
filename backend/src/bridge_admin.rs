@@ -12,6 +12,8 @@ pub struct BridgeAppsStatus {
     pub caster: bool,
     #[serde(default)]
     pub guilds: bool,
+    #[serde(default)]
+    pub glass: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

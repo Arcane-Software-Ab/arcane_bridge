@@ -198,6 +198,8 @@ struct DisplayZones {
     persistence_key: String,
     origin_x: f64,
     origin_y: f64,
+    /// Page y=0 is this far below `origin_y` because the overlay starts under the menu bar.
+    view_offset_y: f64,
     zones: Vec<ZoneRect>,
 }
 
@@ -206,7 +208,28 @@ pub struct ZoneModeState(Mutex<HashMap<String, DisplayZones>>);
 
 type SavedLayouts = HashMap<String, Vec<ZoneRect>>;
 
-fn monitor_layout_key(monitor: &tauri::Monitor) -> String {
+fn page_zones(zones: &[ZoneRect], offset_y: f64) -> Vec<ZoneRect> {
+    zones
+        .iter()
+        .cloned()
+        .map(|mut zone| {
+            zone.y -= offset_y;
+            zone
+        })
+        .collect()
+}
+
+fn screen_zones(zones: Vec<ZoneRect>, offset_y: f64) -> Vec<ZoneRect> {
+    zones
+        .into_iter()
+        .map(|mut zone| {
+            zone.y += offset_y;
+            zone
+        })
+        .collect()
+}
+
+pub(crate) fn monitor_layout_key(monitor: &tauri::Monitor) -> String {
     let position = monitor.position();
     let size = monitor.size();
     let scale = monitor.scale_factor();
@@ -460,6 +483,7 @@ pub fn hydrate_monitor_views(app: &AppHandle) -> Result<(), String> {
                 persistence_key: key,
                 origin_x: position.x as f64 / scale,
                 origin_y: position.y as f64 / scale,
+                view_offset_y: 0.0,
                 zones,
             },
         );
@@ -840,7 +864,7 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
         let label = format!("{ZONE_LABEL_PREFIX}{index}");
         let display_id = format!("display-{index}");
         #[cfg(not(target_os = "linux"))]
-        let position = monitor.position();
+        let mut position = *monitor.position();
         let pixels = crate::linux_display::monitor_pixels(&monitor);
         let origin_x = pixels.x;
         let origin_y = pixels.y;
@@ -870,8 +894,22 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
             );
             area
         };
+        let (cleared_top, cleared_height) =
+            crate::menu_bar::clear_menu_bar_from_work(app, &monitor, work_top, work_height);
+        // The overlay window itself must start below / end above the menu bar.
+        // Otherwise the zoning sheet paints over it even when zones are clamped.
+        let reserve_top = (cleared_top - work_top).max(0.0);
+        let reserve_bottom = ((work_top + work_height) - (cleared_top + cleared_height)).max(0.0);
+        if reserve_top > 0.0 || reserve_bottom > 0.0 {
+            eprintln!(
+                "[arcane-bridge] Zone Mode: {display_id} menu bar keeps overlay off {:.0}px top {:.0}px bottom",
+                reserve_top, reserve_bottom
+            );
+        }
+        let work_top = cleared_top - reserve_top;
+        let work_height = cleared_height;
         #[cfg(target_os = "macos")]
-        let overlay_size = {
+        let mut overlay_size = {
             let mut overlay_size = PhysicalSize::new(
                 (width * pixels.window_scale).round().max(1.0) as u32,
                 (height * pixels.window_scale).round().max(1.0) as u32,
@@ -880,20 +918,30 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
             overlay_size
         };
         #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
-        let overlay_size = PhysicalSize::new(
+        let mut overlay_size = PhysicalSize::new(
             (width * pixels.window_scale).round().max(1.0) as u32,
             (height * pixels.window_scale).round().max(1.0) as u32,
         );
+        #[cfg(not(target_os = "linux"))]
+        {
+            let cut = ((reserve_top + reserve_bottom) * pixels.window_scale)
+                .round()
+                .max(0.0);
+            overlay_size.height = (overlay_size.height as f64 - cut).max(1.0) as u32;
+            position.y = position
+                .y
+                .saturating_add((reserve_top * pixels.window_scale).round() as i32);
+        }
         #[cfg(target_os = "linux")]
         let bounds = ZoneOverlayBounds::Logical {
             x: origin_x,
-            y: origin_y,
+            y: origin_y + reserve_top,
             width,
-            height,
+            height: (height - reserve_top - reserve_bottom).max(1.0),
         };
         #[cfg(not(target_os = "linux"))]
         let bounds = ZoneOverlayBounds::Physical {
-            position: *position,
+            position,
             size: overlay_size,
         };
 
@@ -910,6 +958,7 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
                 persistence_key,
                 origin_x,
                 origin_y,
+                view_offset_y: reserve_top,
                 zones,
             },
         );
@@ -985,6 +1034,7 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
         eprintln!("[arcane-bridge] Zone Mode: overlay {label} ready");
     }
 
+    crate::menu_bar::raise_over_zoning(app);
     publish_zone_apps(app);
     Ok(())
 }
@@ -1035,7 +1085,7 @@ pub fn zone_mode_initial(
     let sessions = state.0.lock().map_err(|e| e.to_string())?;
     let zones = sessions
         .get(window.label())
-        .map(|session| session.zones.clone())
+        .map(|session| page_zones(&session.zones, session.view_offset_y))
         .ok_or_else(|| "unknown Zone Mode overlay".to_string())?;
     let apps = zone_apps(&hub);
     let assigned_view_ids = assigned_zone_ids(&sessions, hub.monitor_active_pool());
@@ -1064,7 +1114,7 @@ pub fn zone_mode_update(
         .flat_map(|session| session.zones.iter())
         .any(|zone| zone.trader_pool.as_deref() == Some("active"));
     if let Some(session) = sessions.get_mut(&label) {
-        session.zones = zones;
+        session.zones = screen_zones(zones, session.view_offset_y);
     }
     let stole_active = take_exclusive_active(&mut sessions, &label);
     if stole_active && !previously_had_active {

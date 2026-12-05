@@ -86,6 +86,19 @@ impl HubControl {
         )
     }
 
+    pub fn open_infobar(&self, app: &str, kind: &str, id: &str) -> Result<(), String> {
+        let role = match app {
+            "glass" => crate::hub::connections::ClientRole::Glass,
+            other => return Err(format!("no infobar opener for {other}")),
+        };
+        self.ctx.send_to_role(
+            role,
+            "infobar.open",
+            "infobar-open",
+            serde_json::json!({ "app": app, "kind": kind, "id": id }),
+        )
+    }
+
     pub fn place_guilds_view(
         &self,
         request_id: &str,

@@ -36,9 +36,18 @@
       }
       .zone.selected { border-color: #f4c95d; background: rgba(244, 201, 93, .20); }
       .zone-number {
-        position: absolute; inset: 0; display: grid; place-items: center;
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 8px;
+        pointer-events: none; text-align: center; padding: 8px;
+      }
+      .zone-title {
         font: 700 30px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: rgba(255,255,255,.8); pointer-events: none;
+        color: rgba(255,255,255,.8);
+      }
+      .zone-size {
+        font: 600 16px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+        color: rgba(255,255,255,.72);
       }
       .resize-handle {
         position: absolute; right: -7px; bottom: -7px; width: 15px; height: 15px;
@@ -137,6 +146,12 @@
       };
       workArea.right = workArea.left + workArea.width;
       workArea.bottom = workArea.top + workArea.height;
+      const sheet = document.querySelector("#sheet");
+      sheet.style.inset = "auto";
+      sheet.style.left = `${workArea.left}px`;
+      sheet.style.top = `${workArea.top}px`;
+      sheet.style.width = `${workArea.width}px`;
+      sheet.style.height = `${workArea.height}px`;
 
       const canvas = document.querySelector("#canvas");
       const deleteButton = document.querySelector("#delete");
@@ -343,7 +358,18 @@
             : zone.traderPool === "watch"
               ? "Trader View · Watchlist"
               : zone.viewLabel || `Zone ${index + 1}`;
-          el.innerHTML = `<span class="zone-number">${title}</span><span class="resize-handle"></span>`;
+          const label = document.createElement("span");
+          label.className = "zone-number";
+          const name = document.createElement("span");
+          name.className = "zone-title";
+          name.textContent = title;
+          const size = document.createElement("span");
+          size.className = "zone-size";
+          size.textContent = `${Math.round(zone.width)} × ${Math.round(zone.height)} px`;
+          label.append(name, size);
+          const handle = document.createElement("span");
+          handle.className = "resize-handle";
+          el.append(label, handle);
           canvas.append(el);
         });
         deleteButton.disabled = !selected();

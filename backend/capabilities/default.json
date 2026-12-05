@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Tray-only Arcane Bridge app",
-  "windows": ["bridge-console", "zone-overlay-*"],
+  "windows": ["bridge-console", "menu-bar", "zone-overlay-*"],
   "permissions": [
     "core:default",
     "core:tray:default",

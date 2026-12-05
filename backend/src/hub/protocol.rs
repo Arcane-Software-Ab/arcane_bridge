@@ -21,6 +21,9 @@ pub enum HubEvent {
     },
     MonitorTraderPoolUnzoned { pool: String },
     MonitorTraderPoolsPublished,
+    MarketTempChanged { temp: String },
+    GlassMarketChanged { spy: f64, iwm: f64, relative: f64 },
+    GlassStoriesChanged { stories: Vec<crate::menu_bar::GlassStory> },
 }
 
 pub(crate) type ConnWriter = Arc<dyn Fn(ConnId, &[u8]) + Send + Sync>;
@@ -65,6 +68,26 @@ impl HubContext {
             .ok_or_else(|| "Arcane Monitor is not connected".to_string())?;
         self.write(
             publisher,
+            &json!({ "schema": 1, "type": msg_type, "id": id, "payload": payload }),
+        );
+        Ok(())
+    }
+
+    pub(crate) fn send_to_role(
+        &self,
+        role: ClientRole,
+        msg_type: &str,
+        id: &str,
+        payload: Value,
+    ) -> Result<(), String> {
+        let connection = self
+            .registry
+            .lock()
+            .ok()
+            .and_then(|registry| registry.connection_for_role(role))
+            .ok_or_else(|| format!("{role:?} is not connected"))?;
+        self.write(
+            connection,
             &json!({ "schema": 1, "type": msg_type, "id": id, "payload": payload }),
         );
         Ok(())
@@ -750,6 +773,66 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                 }),
             );
         }
+        "glass.stories.publish" => {
+            let mut stories = Vec::new();
+            if let Some(rows) = payload.get("stories").and_then(Value::as_array) {
+                for row in rows.iter().take(8) {
+                    let headline = row
+                        .get("headline")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if headline.is_empty() {
+                        continue;
+                    }
+                    let mut headline = headline.to_string();
+                    if headline.chars().count() > 180 {
+                        headline = headline.chars().take(180).collect();
+                    }
+                    let impact = row
+                        .get("impact")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    stories.push(crate::menu_bar::GlassStory { headline, impact });
+                }
+            }
+            if !stories.is_empty() {
+                (ctx.notify_event)(HubEvent::GlassStoriesChanged { stories });
+            }
+        }
+        "glass.market.publish" => {
+            let spy = payload.get("spy").and_then(Value::as_f64);
+            let iwm = payload.get("iwm").and_then(Value::as_f64);
+            let relative = payload
+                .get("relative")
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+                .or_else(|| match (spy, iwm) {
+                    (Some(spy), Some(iwm)) if spy.is_finite() && iwm.is_finite() => {
+                        Some(((iwm - spy) * 100.0).round() / 100.0)
+                    }
+                    _ => None,
+                });
+            if let (Some(spy), Some(iwm), Some(relative)) = (spy, iwm, relative) {
+                if spy.is_finite() && iwm.is_finite() && relative.is_finite() {
+                    (ctx.notify_event)(HubEvent::GlassMarketChanged { spy, iwm, relative });
+                }
+            }
+        }
+        "marketTemp.publish" => {
+            if let Some(temp) = crate::menu_bar::normalize_market_temp(
+                payload
+                    .get("marketTemp")
+                    .or_else(|| payload.get("market_temp"))
+                    .and_then(|value| value.as_str()),
+            ) {
+                (ctx.notify_event)(HubEvent::MarketTempChanged {
+                    temp: temp.to_string(),
+                });
+            }
+        }
         _ => {
             ctx.write(
                 conn,
@@ -780,6 +863,7 @@ const MONITOR_PUBLISH_TYPES: &[&str] = &[
     "monitor.traderPool.unzoned",
     "monitor.traderPools.publish",
     "monitor.zones.request",
+    "marketTemp.publish",
 ];
 
 pub fn is_forward_to_monitor(msg_type: &str) -> bool {

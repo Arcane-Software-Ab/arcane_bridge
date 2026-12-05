@@ -12,6 +12,7 @@ pub enum ClientRole {
     Monitor,
     Caster,
     Guilds,
+    Glass,
     BridgeApp,
     Unknown,
 }
@@ -22,6 +23,7 @@ impl ClientRole {
             Self::Monitor => "monitor",
             Self::Caster => "caster",
             Self::Guilds => "guilds",
+            Self::Glass => "glass",
             Self::BridgeApp => "bridge_app",
             Self::Unknown => "unknown",
         }
@@ -41,6 +43,9 @@ pub fn infer_role_from_client_id(id: Option<&str>) -> ClientRole {
     }
     if s.contains("guilds") {
         return ClientRole::Guilds;
+    }
+    if s.contains("glass") {
+        return ClientRole::Glass;
     }
     if s.contains("bridge") || s.contains("admin") {
         return ClientRole::BridgeApp;
@@ -221,6 +226,7 @@ impl ConnectionRegistry {
             monitor: clients.iter().any(|c| c.role == "monitor"),
             caster: clients.iter().any(|c| c.role == "caster"),
             guilds: clients.iter().any(|c| c.role == "guilds"),
+            glass: clients.iter().any(|c| c.role == "glass"),
         };
 
         BridgeStatus {
@@ -250,6 +256,19 @@ impl ConnectionRegistry {
 
     pub fn admin_payload(&self, host: &str, port: u16) -> serde_json::Value {
         self.status_and_admin_payload(host, port).1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::infer_role_from_client_id;
+    use super::ClientRole;
+
+    #[test]
+    fn glass_id_is_its_own_app() {
+        assert_eq!(infer_role_from_client_id(Some("glass-active")), ClientRole::Glass);
+        assert_eq!(infer_role_from_client_id(Some("caster-active")), ClientRole::Caster);
+        assert_eq!(infer_role_from_client_id(Some("guilds-watchlist")), ClientRole::Guilds);
     }
 }
 

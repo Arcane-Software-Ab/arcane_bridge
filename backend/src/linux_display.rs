@@ -53,6 +53,8 @@ pub fn monitor_pixels(monitor: &Monitor) -> MonitorPixels {
     let position = monitor.position();
     let size = monitor.size();
     let work = monitor.work_area();
+    // Linux may rewrite these pixels for a fractional desktop scale.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut pixels = MonitorPixels {
         x: position.x as f64 / window_scale,
         y: position.y as f64 / window_scale,

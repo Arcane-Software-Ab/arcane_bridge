@@ -4,6 +4,8 @@ mod console_window;
 mod hub;
 mod hub_runtime;
 mod linux_display;
+mod menu_bar;
+mod menu_bar_cursor;
 mod shell_visibility;
 mod updates;
 mod zone_mode;
@@ -18,7 +20,7 @@ use shell_visibility::apply_tray_only_shell;
 use hub_runtime::HubEvent;
 pub use shell_visibility::prepare_windows_tray_process;
 use std::sync::{mpsc::Receiver, Arc, Mutex};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use zone_mode::ZoneModeState;
@@ -46,6 +48,22 @@ fn build_tray_menu(
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
+    let sep4 = PredefinedMenuItem::separator(app)?;
+    let alert = CheckMenuItem::with_id(
+        app,
+        "menu-bar:alert",
+        "Alerts",
+        true,
+        menu_bar::alert_enabled(app),
+        None::<&str>,
+    )?;
+    let menu_bar_item = match menu_bar::tray_submenu(app) {
+        Ok(submenu) => Some(submenu),
+        Err(error) => {
+            eprintln!("[arcane-bridge] menu bar tray: {error}");
+            None
+        }
+    };
     let quit = MenuItem::with_id(app, "quit", "Quit Arcane Bridge", true, None::<&str>)?;
 
     let mut connected: Vec<MenuItem<tauri::Wry>> = Vec::new();
@@ -76,6 +94,15 @@ fn build_tray_menu(
             None::<&str>,
         )?);
     }
+    if status.apps.glass {
+        connected.push(MenuItem::with_id(
+            app,
+            "glass",
+            "Glass",
+            false,
+            None::<&str>,
+        )?);
+    }
 
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&title];
     for item in &connected {
@@ -84,8 +111,13 @@ fn build_tray_menu(
     if !connected.is_empty() {
         items.push(&sep1);
     }
+    items.push(&alert);
+    if let Some(menu_bar) = &menu_bar_item {
+        items.push(menu_bar);
+        items.push(&sep2);
+    }
     items.push(&console);
-    items.push(&sep2);
+    items.push(&sep4);
     items.push(&check_updates);
     items.push(&sep3);
     items.push(&quit);
@@ -110,6 +142,9 @@ fn refresh_tray_menu(app: &AppHandle, status: &BridgeStatus) {
     if status.apps.guilds {
         tip_parts.push("Guilds");
     }
+    if status.apps.glass {
+        tip_parts.push("Glass");
+    }
     let tip = if status.listening {
         if tip_parts.is_empty() {
             "Arcane Bridge — hub up, waiting for apps".to_string()
@@ -131,6 +166,8 @@ fn spawn_status_listener(app: AppHandle, rx: Receiver<BridgeStatus>, state: Shar
                 if let Ok(mut guard) = state.lock() {
                     guard.apply_status(status.clone());
                 }
+                menu_bar::set_monitor_connected(&handle, status.apps.monitor);
+                menu_bar::set_glass_connected(&handle, status.apps.glass);
                 refresh_tray_menu(&handle, &status);
                 emit_console_update(&handle, &state);
                 let apps = zone_mode::zone_apps(&handle.state::<hub_runtime::HubControl>());
@@ -193,6 +230,15 @@ fn spawn_hub_event_listener(app: AppHandle, rx: Receiver<HubEvent>) {
                         eprintln!("[arcane-bridge] hydrate Guilds zoning: {error}");
                     }
                 }
+                HubEvent::MarketTempChanged { temp } => {
+                    menu_bar::set_market_temp(&handle, &temp);
+                }
+                HubEvent::GlassMarketChanged { spy, iwm, relative } => {
+                    menu_bar::set_glass_quotes(&handle, spy, iwm, relative);
+                }
+                HubEvent::GlassStoriesChanged { stories } => {
+                    menu_bar::set_glass_stories(&handle, stories);
+                }
             });
         }
     });
@@ -217,7 +263,10 @@ pub fn run() {
             zone_mode::zone_mode_close_view,
             zone_mode::zone_mode_cancel,
             zone_mode::zone_mode_click_through,
-            zone_mode::zone_mode_finish
+            zone_mode::zone_mode_finish,
+            menu_bar::menu_bar_set_section_order,
+            menu_bar::menu_bar_section_rects,
+            menu_bar::menu_bar_open_post
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -246,6 +295,7 @@ pub fn run() {
             let console_state: SharedConsoleState =
                 Arc::new(Mutex::new(ConsoleState::new(version, initial.clone())));
             app.manage(console_state.clone());
+            app.manage(menu_bar::MenuBarState::load(app.handle()));
 
             spawn_status_listener(app.handle().clone(), hub_rx, console_state.clone());
             spawn_hub_event_listener(app.handle().clone(), hub_event_rx);
@@ -288,11 +338,22 @@ pub fn run() {
                     "quit" => {
                         app.exit(0);
                     }
-                    _ => {}
+                    id => {
+                        if menu_bar::handle_tray_id(app, id) {
+                            if let Ok(guard) = app.state::<SharedConsoleState>().lock() {
+                                let status = guard.status.clone();
+                                drop(guard);
+                                refresh_tray_menu(app, &status);
+                            }
+                        }
+                    }
                 })
                 .build(app)?;
 
             refresh_tray_menu(&tray_app, &initial);
+            if let Err(error) = menu_bar::apply_menu_bar(app.handle()) {
+                eprintln!("[arcane-bridge] menu bar: {error}");
+            }
             apply_tray_only_shell(app.handle());
 
             #[cfg(desktop)]

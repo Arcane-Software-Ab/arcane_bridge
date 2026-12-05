@@ -73,6 +73,7 @@ fn role_label(role: &str) -> &'static str {
         "monitor" => "Monitor",
         "caster" => "Caster",
         "guilds" => "Guilds",
+        "glass" => "Glass",
         "bridge_app" => "Bridge",
         _ => "Client",
     }

@@ -173,6 +173,7 @@
           <span id="app-monitor" class="chip off">Monitor</span>
           <span id="app-caster" class="chip off">Caster</span>
           <span id="app-guilds" class="chip off">Guilds</span>
+          <span id="app-glass" class="chip off">Glass</span>
         </div>
       </section>
 
@@ -205,6 +206,7 @@
         monitor: "Monitor",
         caster: "Caster",
         guilds: "Guilds",
+        glass: "Glass",
         bridge_app: "Bridge",
         unknown: "Client",
       };
@@ -245,6 +247,7 @@
         setAppChip("app-monitor", !!apps.monitor);
         setAppChip("app-caster", !!apps.caster);
         setAppChip("app-guilds", !!apps.guilds);
+        setAppChip("app-glass", !!apps.glass);
 
         const body = document.getElementById("clients-body");
         const clients = Array.isArray(data.clients) ? data.clients : [];

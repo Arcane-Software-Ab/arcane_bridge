@@ -233,6 +233,9 @@ fn spawn_hub_event_listener(app: AppHandle, rx: Receiver<HubEvent>) {
                 HubEvent::MarketTempChanged { temp } => {
                     menu_bar::set_market_temp(&handle, &temp);
                 }
+                HubEvent::MarketSessionChanged { label } => {
+                    menu_bar::set_market_session(&handle, &label);
+                }
                 HubEvent::GlassMarketChanged { spy, iwm, relative } => {
                     menu_bar::set_glass_quotes(&handle, spy, iwm, relative);
                 }

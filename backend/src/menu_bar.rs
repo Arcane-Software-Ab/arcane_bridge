@@ -125,6 +125,7 @@ pub struct MenuBarState {
     monitor_connected: AtomicBool,
     glass_connected: AtomicBool,
     market_temp: Mutex<String>,
+    session_label: Mutex<String>,
     /// Latest SPY, IWM, and IWM−SPY percent changes from Glass.
     quotes: Mutex<(Option<f64>, Option<f64>, Option<f64>)>,
     /// Latest Glass briefing stories for the infobar.
@@ -144,6 +145,7 @@ impl MenuBarState {
             monitor_connected: AtomicBool::new(false),
             glass_connected: AtomicBool::new(false),
             market_temp: Mutex::new("normal".to_string()),
+            session_label: Mutex::new(String::new()),
             quotes: Mutex::new((None, None, None)),
             stories: Mutex::new(Vec::new()),
         }
@@ -158,6 +160,18 @@ pub fn normalize_market_temp(raw: Option<&str>) -> Option<&'static str> {
         "cool" => Some("cool"),
         "cold" => Some("cold"),
         "normal" | "balanced" => Some("normal"),
+        _ => None,
+    }
+}
+
+/// Labels the scanner header already uses. Anything else is ignored.
+pub fn normalize_session_label(raw: Option<&str>) -> Option<&'static str> {
+    match raw.unwrap_or("").trim().to_ascii_uppercase().as_str() {
+        "MARKET CLOSED" => Some("MARKET CLOSED"),
+        "OVERNIGHT" => Some("OVERNIGHT"),
+        "PRE MARKET" => Some("PRE MARKET"),
+        "OPEN MARKET" => Some("OPEN MARKET"),
+        "POST MARKET" => Some("POST MARKET"),
         _ => None,
     }
 }
@@ -481,6 +495,17 @@ pub fn raise_over_zoning(app: &AppHandle) {
     let _ = window.show();
 }
 
+pub fn set_market_session(app: &AppHandle, label: &str) {
+    let Some(label) = normalize_session_label(Some(label)) else {
+        return;
+    };
+    *lock_session_label(&app.state::<MenuBarState>()) = label.to_string();
+    let settings = current_settings(app);
+    if let Some(window) = app.get_webview_window(MENU_BAR_LABEL) {
+        sync_session(app, &window, &settings);
+    }
+}
+
 pub fn set_market_temp(app: &AppHandle, temp: &str) {
     let Some(temp) = normalize_market_temp(Some(temp)) else {
         return;
@@ -745,12 +770,13 @@ fn create_menu_bar(app: &AppHandle, settings: &MenuBarSettings) -> Result<(), St
     let infobar = flag(settings.show_infobar);
     let alert = flag(settings.alert);
     let url = format!(
-        "menubar.html?edge={}&session={session}&monitor={monitor}&temp={}&order={order}&market={market}&relative={relative_flag}&label={label}&clock={clock}&infobar={infobar}&alert={alert}&spyChange={}&iwmChange={}&relativeChange={}",
+        "menubar.html?edge={}&session={session}&monitor={monitor}&temp={}&order={order}&market={market}&relative={relative_flag}&label={label}&clock={clock}&infobar={infobar}&alert={alert}&spyChange={}&iwmChange={}&relativeChange={}&sessionLabel={}",
         settings.edge.as_str(),
         current_market_temp(app),
         js_number(spy_value),
         js_number(iwm_value),
-        js_number(relative_value)
+        js_number(relative_value),
+        query_component(&current_session_label(app))
     );
     let window = WebviewWindowBuilder::new(app, MENU_BAR_LABEL, WebviewUrl::App(url.into()))
         .title("Arcane Bridge")
@@ -832,6 +858,29 @@ fn current_market_temp(app: &AppHandle) -> String {
     lock_market_temp(&app.state::<MenuBarState>()).clone()
 }
 
+fn current_session_label(app: &AppHandle) -> String {
+    lock_session_label(&app.state::<MenuBarState>()).clone()
+}
+
+fn lock_session_label(state: &MenuBarState) -> MutexGuard<'_, String> {
+    state
+        .session_label
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn query_component(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => out.push(byte as char),
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 fn lock_market_temp(state: &MenuBarState) -> MutexGuard<'_, String> {
     state
         .market_temp
@@ -853,8 +902,9 @@ fn sync_session(app: &AppHandle, window: &tauri::WebviewWindow, settings: &MenuB
     } else {
         "off"
     };
+    let label = current_session_label(app);
     let _ = window.eval(format!(
-        "document.body.dataset.session = '{value}'; if (window.updateSession) window.updateSession();"
+        "document.body.dataset.session = '{value}'; if (window.setSessionLabel) window.setSessionLabel('{label}');"
     ));
 }
 
@@ -1253,6 +1303,18 @@ mod tests {
     }
 
     #[test]
+    fn session_label_uses_scanner_names() {
+        assert_eq!(
+            normalize_session_label(Some("overnight")),
+            Some("OVERNIGHT")
+        );
+        assert_eq!(
+            normalize_session_label(Some("MARKET CLOSED")),
+            Some("MARKET CLOSED")
+        );
+        assert_eq!(normalize_session_label(Some("nope")), None);
+    }
+
     fn market_temp_uses_monitor_names() {
         assert_eq!(normalize_market_temp(Some("HOT")), Some("hot"));
         assert_eq!(normalize_market_temp(Some("balanced")), Some("normal"));

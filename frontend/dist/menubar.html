@@ -232,7 +232,7 @@
       <div id="infobar-item"></div>
     </div>
     <div class="sections" id="sections">
-      <div class="section" data-section="session" id="session-label" hidden>MARKET CLOSED</div>
+      <div class="section" data-section="session" id="session-label" hidden></div>
       <div class="section" data-section="clock" id="ny-clock">12:00:00 PM</div>
       <div class="section quote" data-section="market" id="market-quote" hidden>
         <span class="quote-name spy">SPY</span>
@@ -245,18 +245,13 @@
       </div>
     </div>
     <script>
-      function easternHour(now) {
-        const nyTime = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
-        return nyTime.getHours() + nyTime.getMinutes() / 60;
-      }
+      let sessionLabel = "";
 
-      // Same Eastern windows as Monitor's main frame.
-      function sessionName(hour) {
-        if (hour >= 4 && hour < 9.5) return "PRE MARKET";
-        if (hour >= 9.5 && hour < 16) return "OPEN MARKET";
-        if (hour >= 16 && hour < 20) return "POST MARKET";
-        return "MARKET CLOSED";
+      function setSessionLabel(label) {
+        sessionLabel = String(label || "");
+        updateSession();
       }
+      window.setSessionLabel = setSessionLabel;
 
       function updateNYClock() {
         const el = document.getElementById("ny-clock");
@@ -274,9 +269,9 @@
       function updateSession() {
         const el = document.getElementById("session-label");
         if (!el) return;
-        const show = document.body.dataset.session === "on";
+        const show = document.body.dataset.session === "on" && sessionLabel.length > 0;
         el.hidden = !show;
-        if (show) el.textContent = sessionName(easternHour(new Date()));
+        if (show) el.textContent = sessionLabel;
         if (window.reportMenuBarRects) window.reportMenuBarRects();
       }
       window.updateSession = updateSession;
@@ -562,9 +557,9 @@
       document.body.dataset.alert = params.get("alert") === "off" ? "off" : "on";
       setMarketTemp(params.get("temp") || "normal");
       applyChrome();
+      setSessionLabel(params.get("sessionLabel") || "");
 
       updateNYClock();
-      updateSession();
       requestAnimationFrame(reportRects);
       const delay = 1000 - new Date().getMilliseconds();
       setTimeout(() => {

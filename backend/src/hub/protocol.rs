@@ -22,6 +22,7 @@ pub enum HubEvent {
     MonitorTraderPoolUnzoned { pool: String },
     MonitorTraderPoolsPublished,
     MarketTempChanged { temp: String },
+    MarketSessionChanged { label: String },
     GlassMarketChanged { spy: f64, iwm: f64, relative: f64 },
     GlassStoriesChanged { stories: Vec<crate::menu_bar::GlassStory> },
 }
@@ -833,6 +834,15 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                 });
             }
         }
+        "marketSession.publish" => {
+            if let Some(label) = crate::menu_bar::normalize_session_label(
+                payload.get("label").and_then(|value| value.as_str()),
+            ) {
+                (ctx.notify_event)(HubEvent::MarketSessionChanged {
+                    label: label.to_string(),
+                });
+            }
+        }
         _ => {
             ctx.write(
                 conn,
@@ -864,6 +874,7 @@ const MONITOR_PUBLISH_TYPES: &[&str] = &[
     "monitor.traderPools.publish",
     "monitor.zones.request",
     "marketTemp.publish",
+    "marketSession.publish",
 ];
 
 pub fn is_forward_to_monitor(msg_type: &str) -> bool {

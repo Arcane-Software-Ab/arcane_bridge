@@ -269,7 +269,8 @@ pub fn run() {
             zone_mode::zone_mode_finish,
             menu_bar::menu_bar_set_section_order,
             menu_bar::menu_bar_section_rects,
-            menu_bar::menu_bar_open_post
+            menu_bar::menu_bar_open_post,
+            menu_bar::menu_bar_show_context_menu
         ])
         .setup(|app| {
             #[cfg(desktop)]

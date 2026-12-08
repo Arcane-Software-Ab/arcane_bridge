@@ -12,8 +12,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{CheckMenuItem, IsMenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::menu::{CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, LogicalPosition, Manager, Position, WebviewUrl, WebviewWindowBuilder};
 
 use crate::linux_display::monitor_pixels;
 use crate::shell_visibility::apply_tray_only_shell;
@@ -68,6 +68,9 @@ pub struct MenuBarSettings {
     pub show_infobar: bool,
     #[serde(default = "default_enabled")]
     pub alert: bool,
+    /// Stay above other windows. Off until the tray item is checked.
+    #[serde(default)]
+    pub always_on_top: bool,
     /// Left-to-right order of the pieces that can move. The logo stays first.
     #[serde(default = "default_section_order")]
     pub section_order: Vec<String>,
@@ -115,6 +118,7 @@ impl Default for MenuBarSettings {
             show_clock: true,
             show_infobar: true,
             alert: true,
+            always_on_top: false,
             section_order: default_section_order(),
         }
     }
@@ -326,6 +330,7 @@ pub fn apply_menu_bar(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     place_existing(app, &window, &settings)?;
+    let _ = window.set_always_on_top(settings.always_on_top);
     window
         .show()
         .map_err(|error| format!("show menu bar: {error}"))?;
@@ -483,15 +488,16 @@ pub fn set_monitor_connected(app: &AppHandle, connected: bool) {
     }
 }
 
-/// Keep the menu bar painted above the zoning overlays.
+/// Show the menu bar again after zoning. It stays above overlays only when always on top is on.
 pub fn raise_over_zoning(app: &AppHandle) {
-    if !current_settings(app).enabled {
+    let settings = current_settings(app);
+    if !settings.enabled {
         return;
     }
     let Some(window) = app.get_webview_window(MENU_BAR_LABEL) else {
         return;
     };
-    let _ = window.set_always_on_top(true);
+    let _ = window.set_always_on_top(settings.always_on_top);
     let _ = window.show();
 }
 
@@ -709,6 +715,15 @@ pub fn tray_submenu(app: &AppHandle) -> Result<Submenu<tauri::Wry>, String> {
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let always_on_top_item = CheckMenuItem::with_id(
+        app,
+        "menu-bar:always-on-top",
+        "Always on Top",
+        true,
+        settings.always_on_top,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
     let sep_screens = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
     let sep_edge = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
     let sep_bar = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
@@ -723,6 +738,7 @@ pub fn tray_submenu(app: &AppHandle) -> Result<Submenu<tauri::Wry>, String> {
     entries.push(&label_item);
     entries.push(&clock_item);
     entries.push(&infobar_item);
+    entries.push(&always_on_top_item);
     if let Some(item) = &monitor_menu {
         entries.push(item);
     }
@@ -782,13 +798,14 @@ fn create_menu_bar(app: &AppHandle, settings: &MenuBarSettings) -> Result<(), St
         .title("Arcane Bridge")
         .decorations(false)
         .shadow(false)
-        .always_on_top(true)
+        .always_on_top(settings.always_on_top)
         .skip_taskbar(true)
         .resizable(false)
         .closable(false)
         .focusable(true)
         .accept_first_mouse(true)
         .focused(false)
+        .devtools(false)
         .visible(false)
         .visible_on_all_workspaces(true)
         .background_color(tauri::window::Color(13, 15, 18, 255))
@@ -941,6 +958,10 @@ fn update_settings(settings: &mut MenuBarSettings, id: &str) -> bool {
         settings.alert = !settings.alert;
         return true;
     }
+    if id == "menu-bar:always-on-top" {
+        settings.always_on_top = !settings.always_on_top;
+        return true;
+    }
     if id == "menu-bar:edge:top" {
         settings.edge = BarEdge::Top;
         return true;
@@ -1039,6 +1060,19 @@ pub struct SectionRect {
     pub height: f64,
     #[serde(default)]
     pub cursor: String,
+}
+
+#[tauri::command]
+pub fn menu_bar_show_context_menu(app: AppHandle, x: f64, y: f64) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(MENU_BAR_LABEL) else {
+        return Ok(());
+    };
+    let hide = MenuItem::with_id(&app, "menu-bar:enabled", "Hide", true, None::<&str>)
+        .map_err(|error| error.to_string())?;
+    let menu = Menu::with_items(&app, &[&hide]).map_err(|error| error.to_string())?;
+    window
+        .popup_menu_at(&menu, Position::Logical(LogicalPosition { x, y }))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1239,6 +1273,9 @@ mod tests {
         assert!(settings.alert);
         assert!(update_settings(&mut settings, "menu-bar:alert"));
         assert!(!settings.alert);
+        assert!(!settings.always_on_top);
+        assert!(update_settings(&mut settings, "menu-bar:always-on-top"));
+        assert!(settings.always_on_top);
     }
 
     #[test]

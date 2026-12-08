@@ -136,10 +136,149 @@ pub struct MenuBarState {
     stories: Mutex<Vec<GlassStory>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct InfobarChip {
+    pub label: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct InfobarChart {
+    pub symbol: String,
+    pub change: f64,
+}
+
+/// One infobar line. `app` is the route id (`glass`). `label` is the name shown once at the front.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct GlassStory {
+    pub app: String,
+    pub label: String,
+    pub section: String,
     pub headline: String,
     pub impact: String,
+    pub chips: Vec<InfobarChip>,
+    pub charts: Vec<InfobarChart>,
+}
+
+pub fn stories_from_glass_payload(payload: &serde_json::Value) -> Vec<GlassStory> {
+    let chips = chips_from(payload.get("chips"));
+    let charts = charts_from(payload.get("charts"));
+    let label = display_label(text_field(payload, "label"), "glass");
+    let section = section_name(text_field(payload, "section"), "Stories");
+    let mut stories = Vec::new();
+    let Some(rows) = payload.get("stories").and_then(|value| value.as_array()) else {
+        return stories;
+    };
+    for row in rows.iter().take(8) {
+        let headline = clip_chars(&text_field(row, "headline"), 180);
+        if headline.is_empty() {
+            continue;
+        }
+        stories.push(GlassStory {
+            app: "glass".to_string(),
+            label: label.clone(),
+            section: section.clone(),
+            headline,
+            impact: clip_chars(&text_field(row, "impact"), 40),
+            chips: row.get("chips").map(|value| chips_from(Some(value))).unwrap_or_else(|| chips.clone()),
+            charts: row.get("charts").map(|value| charts_from(Some(value))).unwrap_or_else(|| charts.clone()),
+        });
+    }
+    stories
+}
+
+pub fn posts_from_infobar_payload(payload: &serde_json::Value) -> Vec<GlassStory> {
+    let mut posts = Vec::new();
+    let Some(rows) = payload.get("posts").and_then(|value| value.as_array()) else {
+        return posts;
+    };
+    for row in rows.iter().take(8) {
+        let app = text_field(row, "app").to_ascii_lowercase();
+        if app.is_empty() || app.chars().count() > 24 || !app.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
+            continue;
+        }
+        let text = text_field(row, "text");
+        let headline = clip_chars(&if text.is_empty() { text_field(row, "headline") } else { text }, 180);
+        if headline.is_empty() {
+            continue;
+        }
+        posts.push(GlassStory {
+            label: display_label(text_field(row, "label"), &app),
+            section: section_name(text_field(row, "section"), ""),
+            app,
+            headline,
+            impact: clip_chars(&text_field(row, "impact"), 40),
+            chips: chips_from(row.get("chips")),
+            charts: charts_from(row.get("charts")),
+        });
+    }
+    posts
+}
+
+fn text_field(value: &serde_json::Value, key: &str) -> String {
+    value.get(key).and_then(|item| item.as_str()).unwrap_or("").trim().to_string()
+}
+
+fn display_label(given: String, app: &str) -> String {
+    if !given.is_empty() {
+        return clip_chars(&given, 24);
+    }
+    match app {
+        "glass" => "Glass".to_string(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().to_string() + chars.as_str(),
+                None => "App".to_string(),
+            }
+        }
+    }
+}
+
+fn section_name(given: String, default_name: &str) -> String {
+    if given.is_empty() { default_name.to_string() } else { clip_chars(&given, 24) }
+}
+
+fn chips_from(value: Option<&serde_json::Value>) -> Vec<InfobarChip> {
+    let mut chips = Vec::new();
+    let Some(rows) = value.and_then(|item| item.as_array()) else {
+        return chips;
+    };
+    for row in rows.iter().take(4) {
+        let label = clip_chars(&text_field(row, "label"), 16);
+        let name = clip_chars(&text_field(row, "name"), 32);
+        if label.is_empty() || name.is_empty() {
+            continue;
+        }
+        chips.push(InfobarChip { label, name });
+    }
+    chips
+}
+
+fn charts_from(value: Option<&serde_json::Value>) -> Vec<InfobarChart> {
+    let mut charts = Vec::new();
+    let Some(rows) = value.and_then(|item| item.as_array()) else {
+        return charts;
+    };
+    for row in rows.iter().take(8) {
+        let symbol = text_field(row, "symbol").to_uppercase();
+        if symbol.len() > 5 || symbol.is_empty() || !symbol.chars().all(|ch| ch.is_ascii_alphabetic()) {
+            continue;
+        }
+        let Some(change) = row.get("change").and_then(|item| item.as_f64()).filter(|value| value.is_finite()) else {
+            continue;
+        };
+        let change = (change * 100.0).round() / 100.0;
+        if charts.iter().any(|chart| chart.symbol == symbol) {
+            continue;
+        }
+        charts.push(InfobarChart { symbol, change });
+    }
+    charts
+}
+
+fn clip_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars { text.to_string() } else { text.chars().take(max_chars).collect() }
 }
 
 impl MenuBarState {
@@ -383,10 +522,15 @@ pub fn set_glass_stories(app: &AppHandle, stories: Vec<GlassStory>) {
     if stories.is_empty() {
         return;
     }
-    *app.state::<MenuBarState>()
-        .stories
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner()) = stories;
+    let state = app.state::<MenuBarState>();
+    let mut saved = state.stories.lock().unwrap_or_else(|poison| poison.into_inner());
+    saved.retain(|story| !stories.iter().any(|next| next.app == story.app));
+    saved.extend(stories);
+    if saved.len() > 24 {
+        let extra = saved.len() - 24;
+        saved.drain(0..extra);
+    }
+    drop(saved);
     let settings = current_settings(app);
     if let Some(window) = app.get_webview_window(MENU_BAR_LABEL) {
         sync_stories(app, &window, &settings);
@@ -442,11 +586,15 @@ fn sync_stories(app: &AppHandle, window: &tauri::WebviewWindow, settings: &MenuB
         .iter()
         .map(|story| {
             serde_json::json!({
-                "app": "glass",
+                "app": story.app,
+                "label": story.label,
+                "section": story.section,
                 "text": story.headline,
-                "kind": "story",
+                "kind": if story.app == "glass" { "story" } else { "post" },
                 "id": story.headline,
                 "impact": story.impact,
+                "chips": story.chips,
+                "charts": story.charts,
             })
         })
         .collect();
@@ -1276,6 +1424,54 @@ mod tests {
         assert!(!settings.always_on_top);
         assert!(update_settings(&mut settings, "menu-bar:always-on-top"));
         assert!(settings.always_on_top);
+    }
+
+    #[test]
+    fn glass_post_keeps_one_label_and_the_cards() {
+        let posts = stories_from_glass_payload(&serde_json::json!({
+            "label": "Glass",
+            "section": "Stories",
+            "chips": [
+                {"label": "Pressure", "name": "Financials"},
+                {"label": "Support", "name": "Industrials"}
+            ],
+            "stories": [
+                {
+                    "headline": "Fed day",
+                    "impact": "High impact",
+                    "chips": [{"label": "Pressure", "name": "Financials"}],
+                    "charts": [{"symbol": "qqq", "change": 4.55}]
+                },
+                {
+                    "headline": "Oil day",
+                    "impact": "Watch",
+                    "chips": [{"label": "Support", "name": "Energy"}],
+                    "charts": [{"symbol": "uso", "change": -1.2}]
+                }
+            ]
+        }));
+        assert_eq!(posts[0].app, "glass");
+        assert_eq!(posts[0].label, "Glass");
+        assert_eq!(posts[0].section, "Stories");
+        assert_eq!(posts[0].chips[0].name, "Financials");
+        assert_eq!(posts[0].charts[0].symbol, "QQQ");
+        assert_eq!(posts[1].chips[0].name, "Energy");
+        assert_eq!(posts[1].charts[0].symbol, "USO");
+    }
+
+    #[test]
+    fn another_app_brings_its_own_name() {
+        let posts = posts_from_infobar_payload(&serde_json::json!({
+            "posts": [{
+                "app": "monitor",
+                "section": "Alerts",
+                "text": "Halt on ABC"
+            }]
+        }));
+        assert_eq!(posts[0].app, "monitor");
+        assert_eq!(posts[0].label, "Monitor");
+        assert_eq!(posts[0].section, "Alerts");
+        assert_eq!(posts[0].headline, "Halt on ABC");
     }
 
     #[test]

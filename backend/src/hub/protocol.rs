@@ -775,30 +775,13 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
             );
         }
         "glass.stories.publish" => {
-            let mut stories = Vec::new();
-            if let Some(rows) = payload.get("stories").and_then(Value::as_array) {
-                for row in rows.iter().take(8) {
-                    let headline = row
-                        .get("headline")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if headline.is_empty() {
-                        continue;
-                    }
-                    let mut headline = headline.to_string();
-                    if headline.chars().count() > 180 {
-                        headline = headline.chars().take(180).collect();
-                    }
-                    let impact = row
-                        .get("impact")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    stories.push(crate::menu_bar::GlassStory { headline, impact });
-                }
+            let stories = crate::menu_bar::stories_from_glass_payload(&payload);
+            if !stories.is_empty() {
+                (ctx.notify_event)(HubEvent::GlassStoriesChanged { stories });
             }
+        }
+        "infobar.publish" => {
+            let stories = crate::menu_bar::posts_from_infobar_payload(&payload);
             if !stories.is_empty() {
                 (ctx.notify_event)(HubEvent::GlassStoriesChanged { stories });
             }

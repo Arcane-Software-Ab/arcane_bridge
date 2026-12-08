@@ -95,15 +95,70 @@
 
       #infobar-item {
         width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 6px;
         overflow: hidden;
-        text-overflow: ellipsis;
         white-space: nowrap;
         color: #c5ccd6;
         font-weight: 600;
       }
 
-      #infobar-item[data-impact="High impact"] {
+      .infobar-app {
+        flex: none;
+        color: #9a8bd6;
+        font-size: 11px;
+        letter-spacing: 0.4px;
+      }
+
+      .infobar-section {
+        flex: none;
+        color: #8f9aad;
+        font-weight: 500;
+      }
+
+      .infobar-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #infobar-item[data-impact="High impact"] .infobar-text {
         color: #f2cc60;
+      }
+
+      .infobar-chip {
+        flex: none;
+        display: inline-flex;
+        align-items: baseline;
+        gap: 4px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: #141a24;
+        border: 1px solid #283141;
+        font-size: 11px;
+        font-weight: 500;
+      }
+
+      .infobar-chip small {
+        color: #7f8a9c;
+        font-size: 9px;
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+      }
+
+      .infobar-change {
+        flex: none;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .infobar-change.up {
+        color: #55c98c;
+      }
+
+      .infobar-change.down {
+        color: #ef6d75;
       }
 
       #infobar-item.slide-in {
@@ -337,14 +392,45 @@
           if (!story) {
             currentPost = null;
             if (bar) bar.classList.remove("open");
-            item.textContent = "";
+            item.replaceChildren();
             item.removeAttribute("data-impact");
             return;
           }
           currentPost = story;
           if (bar) bar.classList.add("open");
-          item.textContent = story.text || story.headline || "";
+          item.replaceChildren();
           item.dataset.impact = story.impact || "";
+          const app = document.createElement("span");
+          app.className = "infobar-app";
+          app.textContent = story.label || story.app || "";
+          const section = document.createElement("span");
+          section.className = "infobar-section";
+          section.textContent = story.section ? `${story.section}:` : "";
+          const text = document.createElement("span");
+          text.className = "infobar-text";
+          text.textContent = story.text || story.headline || "";
+          item.append(app, section, text);
+          for (const chip of story.chips || []) {
+            if (!chip || !chip.label || !chip.name) continue;
+            const pill = document.createElement("span");
+            pill.className = "infobar-chip";
+            const label = document.createElement("small");
+            label.textContent = chip.label;
+            const name = document.createElement("b");
+            name.textContent = chip.name;
+            pill.append(label, name);
+            item.append(pill);
+          }
+          for (const chart of story.charts || []) {
+            const change = Number(chart && chart.change);
+            if (!chart || !chart.symbol || !Number.isFinite(change)) continue;
+            const delta = document.createElement("span");
+            delta.className = "infobar-change";
+            if (change > 0) delta.classList.add("up");
+            if (change < 0) delta.classList.add("down");
+            delta.textContent = `${chart.symbol} ${formatDelta(change)}`;
+            item.append(delta);
+          }
           if (slide) {
             void item.offsetWidth;
             item.classList.add("slide-in");
@@ -380,19 +466,51 @@
         storyTimer = window.setTimeout(playNextStory, 15000);
       }
 
+      function postKey(story) {
+        return `${story.app || ""}\0${story.section || ""}\0${story.text || ""}`;
+      }
+
+      function copyPost(story, text) {
+        return {
+          app: story.app || "glass",
+          label: story.label || story.app || "Glass",
+          section: story.section || "",
+          text,
+          kind: story.kind || "story",
+          id: story.id || text,
+          impact: story.impact || "",
+          chips: Array.isArray(story.chips) ? story.chips : [],
+          charts: Array.isArray(story.charts) ? story.charts : [],
+        };
+      }
+
       function setGlassStories(stories) {
         const incoming = Array.isArray(stories) ? stories : [];
         for (const story of incoming) {
           const text = story && (story.text || story.headline) ? String(story.text || story.headline).trim() : "";
-          if (!text || seenStories.has(text)) continue;
-          seenStories.add(text);
-          storyQueue.push({
-            app: story.app || "glass",
-            text,
-            kind: story.kind || "story",
-            id: story.id || text,
-            impact: story.impact || "",
-          });
+          if (!text) continue;
+          const post = copyPost(story, text);
+          const key = postKey(post);
+          if (seenStories.has(key)) {
+            for (const queued of storyQueue) {
+              if (postKey(queued) === key) {
+                queued.chips = post.chips;
+                queued.charts = post.charts;
+                queued.label = post.label;
+                queued.section = post.section;
+              }
+            }
+            if (currentPost && postKey(currentPost) === key) {
+              currentPost.chips = post.chips;
+              currentPost.charts = post.charts;
+              currentPost.label = post.label;
+              currentPost.section = post.section;
+              paintStory(currentPost, false);
+            }
+            continue;
+          }
+          seenStories.add(key);
+          storyQueue.push(post);
         }
         if (!storyPlaying && storyQueue.length) {
           storyPlaying = true;

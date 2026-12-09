@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, LogicalPosition, Manager, Position, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Position, WebviewUrl, WebviewWindowBuilder};
 
 use crate::linux_display::monitor_pixels;
 use crate::shell_visibility::apply_tray_only_shell;
@@ -1215,12 +1215,7 @@ pub fn menu_bar_show_context_menu(app: AppHandle, x: f64, y: f64) -> Result<(), 
     let Some(window) = app.get_webview_window(MENU_BAR_LABEL) else {
         return Ok(());
     };
-    let hide = MenuItem::with_id(&app, "menu-bar:enabled", "Hide", true, None::<&str>)
-        .map_err(|error| error.to_string())?;
-    let menu = Menu::with_items(&app, &[&hide]).map_err(|error| error.to_string())?;
-    window
-        .popup_menu_at(&menu, Position::Logical(LogicalPosition { x, y }))
-        .map_err(|error| error.to_string())
+    crate::popup_app_menu(&window, x, y)
 }
 
 #[tauri::command]

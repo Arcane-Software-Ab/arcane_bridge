@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Arcane Store</title>
+        <link rel="stylesheet" href="./fonts.css" />
+        <link rel="stylesheet" href="./store.css" />
+    </head>
+    <body>
+        <div class="arcane-store">
+            <div class="arcane-store-panel">
+                <div class="arcane-store-main">
+                    <aside class="arcane-store-sidebar" aria-label="Store categories">
+                        <p class="arcane-store-app">Arcane Monitor</p>
+                        <button type="button" class="arcane-store-nav is-active">News</button>
+                    </aside>
+                    <div class="arcane-store-content">
+                        <header class="arcane-store-header">
+                            <div>
+                                <h1 id="arcane-store-title">Arcane Store</h1>
+                                <p class="arcane-store-slogan">Discover, customize, and share your Arcane experience.</p>
+                            </div>
+                            <button type="button" id="close-arcane-store" class="arcane-store-close" aria-label="Close">×</button>
+                        </header>
+                        <div class="arcane-store-body">
+                            <p id="arcane-store-status" class="arcane-store-status">Loading…</p>
+                            <section class="arcane-store-section">
+                                <h3>Official</h3>
+                                <div id="arcane-store-official-sets" class="arcane-store-grid"></div>
+                                <div id="arcane-store-official" class="arcane-store-grid"></div>
+                            </section>
+                            <section class="arcane-store-section">
+                                <h3>User</h3>
+                                <div id="arcane-store-user-sets" class="arcane-store-grid"></div>
+                                <div id="arcane-store-user" class="arcane-store-grid"></div>
+                            </section>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <script src="./store.js"></script>
+    </body>
+</html>

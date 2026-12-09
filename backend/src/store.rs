@@ -1,0 +1,161 @@
+//! Arcane Store window. Catalog and delete talk to the API. Install is applied in the monitor.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::auth;
+use crate::hub_runtime::HubControl;
+
+const API_BASE_URL: &str = "https://scribe.arcanemonitor.com";
+const STORE_LABEL: &str = "bridge-store";
+
+#[derive(Deserialize)]
+struct ErrorPayload {
+    error: Option<String>,
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileUser {
+    #[serde(default, rename = "_id", alias = "id")]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileBody {
+    user: Option<ProfileUser>,
+}
+
+async fn error_message(response: reqwest::Response) -> String {
+    let status = response.status();
+    response
+        .json::<ErrorPayload>()
+        .await
+        .ok()
+        .and_then(|payload| payload.error.or(payload.message))
+        .unwrap_or_else(|| format!("Request failed: {status}"))
+}
+
+fn window_size(app: &AppHandle) -> (f64, f64) {
+    let Some(monitor) = app.primary_monitor().ok().flatten() else {
+        return (1100.0, 760.0);
+    };
+    let size = monitor.size();
+    let scale = monitor.scale_factor().max(1.0);
+    let width = (size.width as f64 / scale) * 0.9;
+    let height = (size.height as f64 / scale) * 0.75;
+    (width.max(880.0), height.max(640.0))
+}
+
+pub fn open_store(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(STORE_LABEL) {
+        window.show().map_err(|error| error.to_string())?;
+        window.set_focus().map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
+    let (width, height) = window_size(app);
+    WebviewWindowBuilder::new(app, STORE_LABEL, WebviewUrl::App("store.html".into()))
+        .title("Arcane Store")
+        .inner_size(width, height)
+        .min_inner_size(880.0, 640.0)
+        .decorations(false)
+        .transparent(true)
+        .center()
+        .build()
+        .map_err(|error| format!("create store window: {error}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn store_close(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(STORE_LABEL) {
+        let _ = window.close();
+    }
+}
+
+#[tauri::command]
+pub async fn store_catalog() -> Result<Value, String> {
+    let response = reqwest::Client::new()
+        .get(format!("{API_BASE_URL}/store/news-lists"))
+        .send()
+        .await
+        .map_err(|error| format!("Store request failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("Invalid store response: {error}"))?;
+    Ok(json!({
+        "ok": true,
+        "official": body.get("official").cloned().unwrap_or_else(|| json!({ "sets": [], "lists": [] })),
+        "user": body.get("user").cloned().unwrap_or_else(|| json!({ "sets": [], "lists": [] })),
+    }))
+}
+
+#[tauri::command]
+pub async fn store_account(app: AppHandle) -> Result<Value, String> {
+    let Some(token) = auth::access_token(&app) else {
+        return Ok(json!({ "id": "", "name": "", "email": "" }));
+    };
+    let response = reqwest::Client::new()
+        .get(format!("{API_BASE_URL}/auth/profile"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| format!("Profile request failed: {error}"))?;
+    if !response.status().is_success() {
+        return Ok(json!({ "id": "", "name": "", "email": "" }));
+    }
+    let body: ProfileBody = response.json().await.unwrap_or(ProfileBody { user: None });
+    let user = body.user.unwrap_or(ProfileUser {
+        id: None,
+        name: None,
+        email: None,
+    });
+    Ok(json!({
+        "id": user.id.unwrap_or_default(),
+        "name": user.name.unwrap_or_default(),
+        "email": user.email.unwrap_or_default(),
+    }))
+}
+
+#[tauri::command]
+pub async fn store_delete(app: AppHandle, kind: String, id: String) -> Result<(), String> {
+    let token = auth::access_token(&app).ok_or_else(|| "Sign in required".to_string())?;
+    let kind = if kind == "set" { "set" } else { "list" };
+    let response = reqwest::Client::new()
+        .delete(format!("{API_BASE_URL}/store/news-lists/{kind}/{id}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| format!("Delete failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn store_monitor(app: AppHandle) -> bool {
+    app.try_state::<HubControl>()
+        .map(|hub| hub.monitor_connected())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn store_subscriptions(app: AppHandle) -> Value {
+    app.state::<HubControl>().news_subscriptions()
+}
+
+#[tauri::command]
+pub fn store_install(app: AppHandle, lists: Value) -> Result<(), String> {
+    app.state::<HubControl>().apply_news_lists(lists)
+}

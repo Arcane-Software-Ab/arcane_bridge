@@ -29,6 +29,27 @@ pub struct HubControl {
 }
 
 impl HubControl {
+    pub fn news_subscriptions(&self) -> serde_json::Value {
+        self.ctx
+            .state
+            .lock()
+            .map(|state| state.news_subscriptions())
+            .unwrap_or_else(|_| serde_json::json!({}))
+    }
+
+    pub fn apply_news_lists(&self, lists: serde_json::Value) -> Result<(), String> {
+        self.ctx
+            .send_to_monitor("store.apply", "store-apply", serde_json::json!({ "lists": lists }))
+    }
+
+    pub fn monitor_token(&self) -> Option<String> {
+        self.ctx
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.monitor_token().map(str::to_string))
+    }
+
     pub fn monitor_connected(&self) -> bool {
         self.ctx
             .registry

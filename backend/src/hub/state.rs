@@ -26,6 +26,7 @@ pub struct HubState {
     caster_journal: Option<Value>,
     guilds_feed: Option<Value>,
     monitor_token: Option<String>,
+    news_subscriptions: Value,
     monitor_views: Vec<Value>,
     monitor_active_pool: bool,
 }
@@ -42,6 +43,7 @@ impl Default for HubState {
             caster_journal: None,
             guilds_feed: None,
             monitor_token: None,
+            news_subscriptions: json!({}),
             monitor_views: Vec::new(),
             monitor_active_pool: false,
         }
@@ -236,6 +238,14 @@ impl HubState {
 
     pub fn monitor_token(&self) -> Option<&str> {
         self.monitor_token.as_deref()
+    }
+
+    pub fn set_news_subscriptions(&mut self, value: Option<Value>) {
+        self.news_subscriptions = value.filter(|item| item.is_object()).unwrap_or_else(|| json!({}));
+    }
+
+    pub fn news_subscriptions(&self) -> Value {
+        self.news_subscriptions.clone()
     }
 
     pub fn clear_monitor_publisher_state(&mut self) {

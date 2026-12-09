@@ -1,4 +1,5 @@
 mod activity_log;
+mod auth;
 mod bridge_admin;
 mod console_window;
 mod hub;
@@ -7,6 +8,7 @@ mod linux_display;
 mod menu_bar;
 mod menu_bar_cursor;
 mod shell_visibility;
+mod store;
 mod updates;
 mod zone_mode;
 
@@ -22,33 +24,31 @@ pub use shell_visibility::prepare_windows_tray_process;
 use std::sync::{mpsc::Receiver, Arc, Mutex};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Position, RunEvent};
 use zone_mode::ZoneModeState;
 
 const TRAY_ID: &str = "arcane-bridge-tray";
 
-fn title_version_line(app: &AppHandle) -> String {
-    let pkg = app.package_info();
-    format!("{}  v{}", pkg.name, pkg.version)
-}
-
 fn build_tray_menu(
     app: &AppHandle,
-    status: &BridgeStatus,
+    _status: &BridgeStatus,
 ) -> Result<Menu<tauri::Wry>, tauri::Error> {
-    let title = MenuItem::with_id(app, "title", title_version_line(app), false, None::<&str>)?;
     let console = MenuItem::with_id(app, "console", "Bridge Console…", true, None::<&str>)?;
-    let check_updates = MenuItem::with_id(
-        app,
-        "check_updates",
-        "Check for updates…",
-        true,
-        None::<&str>,
-    )?;
+    let install_update = match updates::pending_version() {
+        Some(version) => Some(MenuItem::with_id(
+            app,
+            "install_update",
+            format!("Install update {version}"),
+            true,
+            None::<&str>,
+        )?),
+        None => None,
+    };
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let sep4 = PredefinedMenuItem::separator(app)?;
+    let sep_update = PredefinedMenuItem::separator(app)?;
+    let sep_quit = PredefinedMenuItem::separator(app)?;
     let alert = CheckMenuItem::with_id(
         app,
         "menu-bar:alert",
@@ -66,63 +66,112 @@ fn build_tray_menu(
     };
     let quit = MenuItem::with_id(app, "quit", "Quit Arcane Bridge", true, None::<&str>)?;
 
-    let mut connected: Vec<MenuItem<tauri::Wry>> = Vec::new();
-    if status.apps.monitor || status.apps.guilds {
-        connected.push(MenuItem::with_id(
-            app,
-            "zoning",
-            "Arcane Zoning",
-            true,
-            None::<&str>,
-        )?);
-    }
-    if status.apps.caster {
-        connected.push(MenuItem::with_id(
-            app,
-            "caster",
-            "Caster",
-            false,
-            None::<&str>,
-        )?);
-    }
-    if status.apps.guilds {
-        connected.push(MenuItem::with_id(
-            app,
-            "guilds",
-            "Guilds",
-            false,
-            None::<&str>,
-        )?);
-    }
-    if status.apps.glass {
-        connected.push(MenuItem::with_id(
-            app,
-            "glass",
-            "Glass",
-            false,
-            None::<&str>,
-        )?);
-    }
+    let zoning = MenuItem::with_id(app, "zoning", "Arcane Zoning", true, None::<&str>)?;
+    let arcane_store = MenuItem::with_id(app, "store", "Arcane Store", true, None::<&str>)?;
+    let connected: Vec<MenuItem<tauri::Wry>> = vec![zoning, arcane_store];
 
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&title];
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&console, &sep1];
     for item in &connected {
         items.push(item);
     }
     if !connected.is_empty() {
-        items.push(&sep1);
+        items.push(&sep2);
     }
     items.push(&alert);
     if let Some(menu_bar) = &menu_bar_item {
         items.push(menu_bar);
-        items.push(&sep2);
+        items.push(&sep3);
     }
-    items.push(&console);
-    items.push(&sep4);
-    items.push(&check_updates);
-    items.push(&sep3);
+    let signed_in = auth::is_signed_in(app);
+    let sign = MenuItem::with_id(
+        app,
+        if signed_in { "sign_out" } else { "sign_in" },
+        if signed_in { "Sign out" } else { "Sign in…" },
+        true,
+        None::<&str>,
+    )?;
+    items.push(&sign);
+    if let Some(install_update) = &install_update {
+        items.push(&sep_update);
+        items.push(install_update);
+    }
+    items.push(&sep_quit);
     items.push(&quit);
 
     Menu::with_items(app, &items)
+}
+
+pub(crate) fn dispatch_menu(app: &AppHandle, id: &str) {
+    match id {
+        "sign_in" => auth::prompt_sign_in(app),
+        "sign_out" => {
+            auth::sign_out(app);
+            refresh_tray(app);
+        }
+        "console" => {
+            let state = app.state::<SharedConsoleState>().inner().clone();
+            let app_for_thread = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Err(error) = open_console(&app_for_thread, &state) {
+                    eprintln!("[arcane-bridge] console: {error}");
+                }
+            });
+        }
+        "install_update" => {
+            let app_for_update = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = updates::install_pending(&app_for_update).await {
+                    eprintln!("[arcane-bridge] update: {error}");
+                }
+            });
+        }
+        "store" => {
+            if let Err(error) = store::open_store(app) {
+                eprintln!("[arcane-bridge] store: {error}");
+            }
+        }
+        "zoning" => {
+            if let Err(error) = zone_mode::start_zone_mode(app) {
+                eprintln!("[arcane-bridge] Zone Mode: {error}");
+            }
+        }
+        "quit" => app.exit(0),
+        id => {
+            if menu_bar::handle_tray_id(app, id) {
+                if let Ok(guard) = app.state::<SharedConsoleState>().inner().lock() {
+                    let status = guard.status.clone();
+                    drop(guard);
+                    refresh_tray_menu(app, &status);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    let app = window.app_handle();
+    let status = app
+        .state::<SharedConsoleState>()
+        .inner()
+        .lock()
+        .map_err(|error| error.to_string())?
+        .status
+        .clone();
+    let menu = build_tray_menu(&app, &status).map_err(|error| error.to_string())?;
+    window
+        .popup_menu_at(&menu, Position::Logical(LogicalPosition { x, y }))
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn refresh_tray(app: &AppHandle) {
+    let state = app.state::<SharedConsoleState>();
+    let Ok(guard) = state.lock() else {
+        return;
+    };
+    let status = guard.status.clone();
+    drop(guard);
+    drop(state);
+    refresh_tray_menu(app, &status);
 }
 
 fn refresh_tray_menu(app: &AppHandle, status: &BridgeStatus) {
@@ -172,6 +221,9 @@ fn spawn_status_listener(app: AppHandle, rx: Receiver<BridgeStatus>, state: Shar
                 emit_console_update(&handle, &state);
                 let apps = zone_mode::zone_apps(&handle.state::<hub_runtime::HubControl>());
                 let _ = handle.emit("zone-mode-apps-updated", apps);
+                if let Some(window) = handle.get_webview_window("bridge-store") {
+                    let _ = window.emit("store-monitor", status.apps.monitor);
+                }
             });
         }
     });
@@ -242,6 +294,20 @@ fn spawn_hub_event_listener(app: AppHandle, rx: Receiver<HubEvent>) {
                 HubEvent::GlassStoriesChanged { stories } => {
                     menu_bar::set_glass_stories(&handle, stories);
                 }
+                HubEvent::MonitorSessionChanged => {
+                    auth::note_monitor_session(&handle);
+                }
+                HubEvent::OpenStore => {
+                    if let Err(error) = store::open_store(&handle) {
+                        eprintln!("[arcane-bridge] store: {error}");
+                    }
+                }
+                HubEvent::StoreStateChanged => {
+                    if let Some(window) = handle.get_webview_window("bridge-store") {
+                        let subscriptions = handle.state::<hub_runtime::HubControl>().news_subscriptions();
+                        let _ = window.emit("store-state", subscriptions);
+                    }
+                }
             });
         }
     });
@@ -270,7 +336,15 @@ pub fn run() {
             menu_bar::menu_bar_set_section_order,
             menu_bar::menu_bar_section_rects,
             menu_bar::menu_bar_open_post,
-            menu_bar::menu_bar_show_context_menu
+            menu_bar::menu_bar_show_context_menu,
+            auth::auth_login,
+            store::store_catalog,
+            store::store_account,
+            store::store_delete,
+            store::store_install,
+            store::store_subscriptions,
+            store::store_monitor,
+            store::store_close
         ])
         .setup(|app| {
             #[cfg(desktop)]
@@ -287,6 +361,7 @@ pub fn run() {
                     std::io::Error::other(e)
                 })?;
             app.manage(hub_control);
+            app.manage(auth::AuthState::default());
 
             let initial = BridgeStatus {
                 listening: true,
@@ -310,48 +385,12 @@ pub fn run() {
             })?;
 
             let tray_app = app.handle().clone();
-            let tray_state = console_state.clone();
             let _tray = TrayIconBuilder::with_id(TRAY_ID)
                 .icon(icon)
                 .menu(&menu)
                 .tooltip("Arcane Bridge")
                 .show_menu_on_left_click(true)
-                .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "console" => {
-                        let state = tray_state.clone();
-                        let app_for_thread = app.clone();
-                        let _ = app.run_on_main_thread(move || {
-                            if let Err(e) = open_console(&app_for_thread, &state) {
-                                eprintln!("[arcane-bridge] console: {e}");
-                            }
-                        });
-                    }
-                    "check_updates" => {
-                        let app_for_update = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = updates::check_and_install(&app_for_update).await {
-                                eprintln!("[arcane-bridge] update: {e}");
-                            }
-                        });
-                    }
-                    "zoning" => {
-                        if let Err(e) = zone_mode::start_zone_mode(app) {
-                            eprintln!("[arcane-bridge] Zone Mode: {e}");
-                        }
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    id => {
-                        if menu_bar::handle_tray_id(app, id) {
-                            if let Ok(guard) = app.state::<SharedConsoleState>().lock() {
-                                let status = guard.status.clone();
-                                drop(guard);
-                                refresh_tray_menu(app, &status);
-                            }
-                        }
-                    }
-                })
+                .on_menu_event(move |app, event| dispatch_menu(app, event.id().as_ref()))
                 .build(app)?;
 
             refresh_tray_menu(&tray_app, &initial);
@@ -359,6 +398,7 @@ pub fn run() {
                 eprintln!("[arcane-bridge] menu bar: {error}");
             }
             apply_tray_only_shell(app.handle());
+            auth::restore(app.handle().clone());
 
             #[cfg(desktop)]
             updates::spawn_auto_updater(app.handle().clone());

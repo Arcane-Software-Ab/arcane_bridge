@@ -1,6 +1,7 @@
 //! In-app updates via tauri-plugin-updater (GitHub Releases JSON).
-//! Auto-check on boot and every hour; tray menu can still trigger a manual check.
+//! Checks on boot and every hour. The tray offers install only when one is found.
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::AppHandle;
@@ -10,19 +11,43 @@ use tauri_plugin_updater::UpdaterExt;
 
 const AUTO_UPDATE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
+static PENDING_VERSION: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn pending_version() -> Option<String> {
+    PENDING_VERSION.lock().ok().and_then(|pending| pending.clone())
+}
+
+fn set_pending(app: &AppHandle, version: Option<String>) {
+    if let Ok(mut pending) = PENDING_VERSION.lock() {
+        *pending = version;
+    }
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || crate::refresh_tray(&app));
+}
+
 #[cfg(desktop)]
-pub async fn check_and_install(app: &AppHandle) -> Result<(), String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        eprintln!("[arcane-bridge] update: already on latest");
+pub async fn check_for_update(app: &AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|error| error.to_string())?;
+    let found = updater.check().await.map_err(|error| error.to_string())?;
+    match found {
+        Some(update) => {
+            eprintln!("[arcane-bridge] update available: v{}", update.version);
+            set_pending(app, Some(update.version));
+        }
+        None => set_pending(app, None),
+    }
+    Ok(())
+}
+
+#[cfg(desktop)]
+pub async fn install_pending(app: &AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|error| error.to_string())?;
+    let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
+        set_pending(app, None);
         return Ok(());
     };
 
-    eprintln!(
-        "[arcane-bridge] update: downloading v{}",
-        update.version
-    );
-
+    eprintln!("[arcane-bridge] update: downloading v{}", update.version);
     update
         .download_and_install(
             |chunk_len, content_len| {
@@ -35,18 +60,18 @@ pub async fn check_and_install(app: &AppHandle) -> Result<(), String> {
             },
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| error.to_string())?;
 
     app.restart();
 }
 
-/// Boot check, then poll once per hour. Silent when already up to date.
+/// Boot check, then poll once per hour. Does not install until the user chooses it.
 #[cfg(desktop)]
 pub fn spawn_auto_updater(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            if let Err(e) = check_and_install(&app).await {
-                eprintln!("[arcane-bridge] auto-update: {e}");
+            if let Err(error) = check_for_update(&app).await {
+                eprintln!("[arcane-bridge] auto-update: {error}");
             }
             tokio::time::sleep(AUTO_UPDATE_INTERVAL).await;
         }
@@ -54,7 +79,12 @@ pub fn spawn_auto_updater(app: AppHandle) {
 }
 
 #[cfg(not(desktop))]
-pub async fn check_and_install(_app: &AppHandle) -> Result<(), String> {
+pub async fn check_for_update(_app: &AppHandle) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(desktop))]
+pub async fn install_pending(_app: &AppHandle) -> Result<(), String> {
     Err("Updates are not available on this platform.".into())
 }
 

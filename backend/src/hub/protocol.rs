@@ -25,6 +25,9 @@ pub enum HubEvent {
     MarketSessionChanged { label: String },
     GlassMarketChanged { spy: f64, iwm: f64, relative: f64 },
     GlassStoriesChanged { stories: Vec<crate::menu_bar::GlassStory> },
+    MonitorSessionChanged,
+    OpenStore,
+    StoreStateChanged,
 }
 
 pub(crate) type ConnWriter = Arc<dyn Fn(ConnId, &[u8]) + Send + Sync>;
@@ -388,6 +391,16 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                     .map(str::to_string);
                 state.set_monitor_token(token);
             }
+            (ctx.notify_event)(HubEvent::MonitorSessionChanged);
+        }
+        "store.open" => {
+            (ctx.notify_event)(HubEvent::OpenStore);
+        }
+        "store.state" => {
+            if let Ok(mut state) = ctx.state.lock() {
+                state.set_news_subscriptions(payload.get("subscriptions").cloned());
+            }
+            (ctx.notify_event)(HubEvent::StoreStateChanged);
         }
         "watchlist.publish" => {
             if let Ok(mut state) = ctx.state.lock() {
@@ -858,6 +871,8 @@ const MONITOR_PUBLISH_TYPES: &[&str] = &[
     "monitor.zones.request",
     "marketTemp.publish",
     "marketSession.publish",
+    "store.open",
+    "store.state",
 ];
 
 pub fn is_forward_to_monitor(msg_type: &str) -> bool {

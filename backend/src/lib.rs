@@ -362,7 +362,8 @@ pub fn run() {
             store::store_install_template,
             store::store_subscriptions,
             store::store_monitor,
-            store::store_close
+            store::store_close,
+            store::store_open_site
         ])
         .setup(|app| {
             #[cfg(desktop)]

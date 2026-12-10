@@ -13,7 +13,8 @@
                 <div class="arcane-store-main">
                     <aside class="arcane-store-sidebar" aria-label="Store categories">
                         <p class="arcane-store-app">Arcane Monitor</p>
-                        <button type="button" class="arcane-store-nav is-active" data-store-category="news">News</button>
+                        <button type="button" class="arcane-store-nav is-active" data-store-category="home">Home</button>
+                        <button type="button" class="arcane-store-nav" data-store-category="news">News</button>
                         <button type="button" class="arcane-store-nav" data-store-category="templates">Templates</button>
                     </aside>
                     <div class="arcane-store-content">
@@ -24,7 +25,38 @@
                             </div>
                             <button type="button" id="close-arcane-store" class="arcane-store-close" aria-label="Close">×</button>
                         </header>
-                        <div id="arcane-store-news" class="arcane-store-body">
+                        <div id="arcane-store-home" class="arcane-store-body">
+                            <section class="arcane-store-section">
+                                <h3>Our products</h3>
+                                <div class="arcane-store-plans">
+                                    <article class="arcane-store-plan">
+                                        <p class="arcane-store-plan-status">Live</p>
+                                        <h4>Arcane Monitor</h4>
+                                        <p>Discover the stocks commanding real market attention.</p>
+                                        <button type="button" class="arcane-store-install" data-store-url="https://arcanemonitor.com/?product=monitor">View on site</button>
+                                    </article>
+                                    <article class="arcane-store-plan">
+                                        <p class="arcane-store-plan-status">Beta</p>
+                                        <h4>Arcane Glass</h4>
+                                        <p>The market, in focus. A weekday briefing for small caps.</p>
+                                        <button type="button" class="arcane-store-install" data-store-url="https://arcanemonitor.com/?product=glass">View on site</button>
+                                    </article>
+                                    <article class="arcane-store-plan">
+                                        <p class="arcane-store-plan-status">Beta</p>
+                                        <h4>Arcane Guilds</h4>
+                                        <p>Live trader communities with market awareness, trade ideas, and voice.</p>
+                                        <button type="button" class="arcane-store-install" data-store-url="https://arcanemonitor.com/?product=guilds">View on site</button>
+                                    </article>
+                                    <article class="arcane-store-plan">
+                                        <p class="arcane-store-plan-status">Live</p>
+                                        <h4>Arcane Bridge</h4>
+                                        <p>Connects your Arcane apps so watchlists, views, and context move between them.</p>
+                                        <button type="button" class="arcane-store-install" data-store-url="https://arcanemonitor.com/?product=bridge">View on site</button>
+                                    </article>
+                                </div>
+                            </section>
+                        </div>
+                        <div id="arcane-store-news" class="arcane-store-body" hidden>
                             <p id="arcane-store-status" class="arcane-store-status">Loading…</p>
                             <section class="arcane-store-section">
                                 <h3>Official</h3>

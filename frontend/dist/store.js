@@ -18,7 +18,7 @@ let currentUserNames = new Set();
 let templateCatalog = { official: [], user: [] };
 let installedTemplateId = "";
 let editingTemplateId = "";
-let editingTemplateOfficial = false;
+let editingTemplatePublic = false;
 const expandedSetIds = new Set();
 
 function listsByIdFromCatalog(catalog) {
@@ -458,11 +458,17 @@ function closeTemplateModal() {
 
 function openTemplateModal(item) {
     editingTemplateId = String(item?.id || "");
-    editingTemplateOfficial = item?.official === true;
+    editingTemplatePublic = !String(item?.catalogId || "").trim() && ownedStoreItem(item);
     const publicRow = document.getElementById("arcane-store-template-public-row");
     const publicInput = document.getElementById("arcane-store-template-public");
-    if (publicRow) publicRow.hidden = editingTemplateOfficial;
-    if (publicInput) publicInput.checked = item?.public === true;
+    if (publicRow) publicRow.hidden = !editingTemplatePublic;
+    if (publicInput) publicInput.checked = item?.public === true || item?.official === true;
+    const note = publicRow?.querySelector(".arcane-store-note");
+    if (note) {
+        note.textContent = currentUserEmail.endsWith("@arcanemonitor.com")
+            ? "Off: only you can see this template. On: it goes in Official."
+            : "Off: only you can see this template. On: everyone in the store can see it.";
+    }
     const nameInput = document.getElementById("arcane-store-template-edit-name");
     const descriptionInput = document.getElementById("arcane-store-template-edit-description");
     if (nameInput) nameInput.value = item?.name || "";
@@ -641,7 +647,7 @@ document.getElementById("arcane-store-template-edit-form")?.addEventListener("su
     if (error) error.textContent = "";
     try {
         const payload = { id: editingTemplateId, name, description };
-        if (!editingTemplateOfficial) payload.public = document.getElementById("arcane-store-template-public")?.checked === true;
+        if (editingTemplatePublic) payload.public = document.getElementById("arcane-store-template-public")?.checked === true;
         if (layoutFile) payload.layoutImage = await readImageFile(layoutFile);
         const result = await invoke("store_publish_template", { payload });
         if (!result?.ok) throw new Error(result?.error || "Could not save");
@@ -681,15 +687,27 @@ document.getElementById("arcane-store-preview-modal")?.addEventListener("click",
 });
 
 function showStoreCategory(category) {
-    if (category !== "news" && category !== "templates") return;
+    const page = category === "news" || category === "templates" ? category : "home";
     document.querySelectorAll("[data-store-category]").forEach((item) => {
-        item.classList.toggle("is-active", item.dataset.storeCategory === category);
+        item.classList.toggle("is-active", item.dataset.storeCategory === page);
     });
+    const home = document.getElementById("arcane-store-home");
     const news = document.getElementById("arcane-store-news");
     const templates = document.getElementById("arcane-store-templates");
-    if (news) news.hidden = category !== "news";
-    if (templates) templates.hidden = category !== "templates";
+    if (home) home.hidden = page !== "home";
+    if (news) news.hidden = page !== "news";
+    if (templates) templates.hidden = page !== "templates";
 }
+
+document.querySelectorAll("[data-store-url]").forEach((button) => {
+    button.addEventListener("click", () => {
+        const url = button.dataset.storeUrl;
+        if (!url) return;
+        invoke("store_open_site", { url }).catch((error) => {
+            window.log?.error("Open site failed:", error);
+        });
+    });
+});
 
 document.querySelectorAll("[data-store-category]").forEach((button) => {
     button.addEventListener("click", () => showStoreCategory(button.dataset.storeCategory));

@@ -168,6 +168,47 @@ body {
     margin-bottom: 18px;
 }
 
+.arcane-store-plans {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.arcane-store-plan {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.arcane-store-plan h4 {
+    margin: 0;
+    font-size: 16px;
+}
+
+.arcane-store-plan p {
+    margin: 0;
+    color: #8b949e;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.arcane-store-plan-status {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--primary);
+}
+
+.arcane-store-plan .arcane-store-install {
+    margin-top: auto;
+}
+
 .arcane-store-section h3 {
     margin: 0 0 8px;
     font-size: 13px;

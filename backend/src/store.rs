@@ -52,15 +52,49 @@ fn window_size(app: &AppHandle) -> (f64, f64) {
     (width.max(880.0), height.max(640.0))
 }
 
+fn open_site_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://arcanemonitor.com/") && url != "https://arcanemonitor.com" {
+        return Err("That link is not on arcanemonitor.com".to_string());
+    }
+    let mut command = {
+        #[cfg(target_os = "macos")]
+        {
+            let mut command = std::process::Command::new("open");
+            command.arg(url);
+            command
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "start", "", url]);
+            command
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        {
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(url);
+            command
+        }
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the site: {error}"))
+}
+
+#[tauri::command]
+pub fn store_open_site(url: String) -> Result<(), String> {
+    open_site_url(url.trim())
+}
+
 pub fn open_store(app: &AppHandle, category: &str) -> Result<(), String> {
-    let page = if category == "news" || category == "templates" {
+    let page = if category == "news" || category == "templates" || category == "home" {
         category
     } else {
-        ""
+        "home"
     };
     if let Some(window) = app.get_webview_window(STORE_LABEL) {
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
+        reveal_store(&window)?;
         if !page.is_empty() {
             let _ = window.emit("store-category", page);
         }
@@ -73,15 +107,29 @@ pub fn open_store(app: &AppHandle, category: &str) -> Result<(), String> {
     } else {
         format!("store.html?category={page}")
     };
-    WebviewWindowBuilder::new(app, STORE_LABEL, WebviewUrl::App(url.into()))
+    let window = WebviewWindowBuilder::new(app, STORE_LABEL, WebviewUrl::App(url.into()))
         .title("Arcane Store")
         .inner_size(width, height)
         .min_inner_size(880.0, 640.0)
         .decorations(false)
         .transparent(true)
         .center()
+        .focused(true)
+        .visible(true)
         .build()
         .map_err(|error| format!("create store window: {error}"))?;
+    reveal_store(&window)?;
+    let later = window.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let _ = reveal_store(&later);
+    });
+    Ok(())
+}
+
+fn reveal_store(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let _ = window.unminimize();
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
     Ok(())
 }
 

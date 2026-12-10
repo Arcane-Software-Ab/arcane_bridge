@@ -420,6 +420,61 @@ pub fn unassign_monitor_trader_pool(app: &AppHandle, pool: &str) -> Result<(), S
     .map_err(|e| e.to_string())
 }
 
+pub fn clear_all_zones(app: &AppHandle) -> Result<(), String> {
+    let mut guilds_views = Vec::new();
+    for zones in load_layouts(app).values() {
+        for zone in zones {
+            if zone.app_id != "guilds" {
+                continue;
+            }
+            if let Some(view_id) = zone.view_id.clone().filter(|id| id != "sidebar") {
+                guilds_views.push(view_id);
+            }
+        }
+    }
+
+    let state = app.state::<ZoneModeState>();
+    if let Ok(mut sessions) = state.0.lock() {
+        for session in sessions.values() {
+            for zone in &session.zones {
+                if zone.app_id != "guilds" {
+                    continue;
+                }
+                if let Some(view_id) = zone.view_id.clone().filter(|id| id != "sidebar") {
+                    if !guilds_views.contains(&view_id) {
+                        guilds_views.push(view_id);
+                    }
+                }
+            }
+        }
+        for session in sessions.values_mut() {
+            session.zones.clear();
+        }
+    }
+
+    let hub = app.state::<HubControl>();
+    for (index, view_id) in guilds_views.iter().enumerate() {
+        let _ = hub.close_guilds_view(&format!("zone-clear-guilds-{view_id}-{index}"), view_id);
+    }
+    let _ = hub.configure_monitor_trader_pools(
+        "zone-clear",
+        serde_json::json!({ "active": [], "watch": [] }),
+    );
+
+    let path = layouts_path(app)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(path, "{}\n").map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "zone-mode-assignments-updated",
+        serde_json::json!({ "assignedViewIds": [] }),
+    );
+    close_overlays(app);
+    eprintln!("[arcane-bridge] cleared Bridge zones for store template");
+    Ok(())
+}
+
 pub fn hydrate_monitor_views(app: &AppHandle) -> Result<(), String> {
     let saved = load_layouts(app);
     let monitors = app.available_monitors().map_err(|e| e.to_string())?;

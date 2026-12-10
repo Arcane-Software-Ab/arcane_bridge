@@ -261,5 +261,10 @@ pub fn store_install(app: AppHandle, lists: Value) -> Result<(), String> {
 
 #[tauri::command]
 pub fn store_install_template(app: AppHandle, template: Value) -> Result<(), String> {
-    app.state::<HubControl>().apply_template(template)
+    let hub = app.state::<HubControl>();
+    if !hub.monitor_connected() {
+        return Err("Arcane Monitor is not connected".to_string());
+    }
+    crate::zone_mode::clear_all_zones(&app)?;
+    hub.apply_template(template)
 }

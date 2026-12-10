@@ -126,7 +126,7 @@ pub(crate) fn dispatch_menu(app: &AppHandle, id: &str) {
             });
         }
         "store" => {
-            if let Err(error) = store::open_store(app) {
+            if let Err(error) = store::open_store(app, "") {
                 eprintln!("[arcane-bridge] store: {error}");
             }
         }
@@ -297,15 +297,28 @@ fn spawn_hub_event_listener(app: AppHandle, rx: Receiver<HubEvent>) {
                 HubEvent::MonitorSessionChanged => {
                     auth::note_monitor_session(&handle);
                 }
-                HubEvent::OpenStore => {
-                    if let Err(error) = store::open_store(&handle) {
+                HubEvent::OpenStore { category } => {
+                    if let Err(error) = store::open_store(&handle, &category) {
                         eprintln!("[arcane-bridge] store: {error}");
+                    }
+                }
+                HubEvent::StoreCatalogChanged => {
+                    if let Some(window) = handle.get_webview_window("bridge-store") {
+                        let _ = window.emit("store-templates", ());
                     }
                 }
                 HubEvent::StoreStateChanged => {
                     if let Some(window) = handle.get_webview_window("bridge-store") {
-                        let subscriptions = handle.state::<hub_runtime::HubControl>().news_subscriptions();
-                        let _ = window.emit("store-state", subscriptions);
+                        let hub = handle.state::<hub_runtime::HubControl>();
+                        let template_id = hub.installed_template();
+                        let _ = window.emit("store-template", template_id.clone());
+                        let _ = window.emit(
+                            "store-state",
+                            serde_json::json!({
+                                "subscriptions": hub.news_subscriptions(),
+                                "templateId": template_id,
+                            }),
+                        );
                     }
                 }
             });
@@ -339,9 +352,14 @@ pub fn run() {
             menu_bar::menu_bar_show_context_menu,
             auth::auth_login,
             store::store_catalog,
+            store::store_templates,
+            store::store_publish_template,
+            store::store_set_default_template,
             store::store_account,
             store::store_delete,
+            store::store_delete_template,
             store::store_install,
+            store::store_install_template,
             store::store_subscriptions,
             store::store_monitor,
             store::store_close

@@ -14,6 +14,8 @@ body {
     background: transparent;
     color: var(--settings-text, #e8edf6);
     font-family: "Montserrat", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
 }
 
 .arcane-store {
@@ -48,6 +50,7 @@ body {
     line-height: 1.05;
     letter-spacing: -0.02em;
     color: #f0f2f5;
+    cursor: grab;
 }
 
 .arcane-store-slogan {
@@ -105,8 +108,8 @@ body {
     display: block;
     border: none;
     border-radius: 8px;
-    background: color-mix(in srgb, var(--primary) 12%, transparent);
-    color: #f0f2f5;
+    background: transparent;
+    color: #c5ceda;
     text-align: left;
     font-size: var(--font-size-body);
     font-weight: 650;
@@ -114,6 +117,15 @@ body {
     width: calc(100% - 12px);
     padding: 10px 12px;
     cursor: pointer;
+}
+
+.arcane-store-nav + .arcane-store-nav {
+    margin-top: 4px;
+}
+
+.arcane-store-nav.is-active {
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: #f0f2f5;
 }
 
 .arcane-store-close {
@@ -331,4 +343,230 @@ body {
     border-radius: 12px;
     border: 1px dashed rgba(255, 255, 255, 0.08);
     text-align: center;
+}
+
+.arcane-store-publish {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 0 18px;
+    -webkit-app-region: no-drag;
+}
+
+.arcane-store-publish input,
+.arcane-store-publish textarea,
+.arcane-store-file {
+    -webkit-app-region: no-drag;
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    color: #e8edf6;
+    font: inherit;
+    padding: 10px 12px;
+}
+
+.arcane-store-publish textarea {
+    min-height: 72px;
+    resize: vertical;
+}
+
+.arcane-store-file {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    color: #8b949e;
+    font-size: var(--font-size-caption, 12px);
+}
+
+.arcane-store-file input {
+    border: none;
+    background: transparent;
+    padding: 0;
+    color: #e8edf6;
+}
+
+.arcane-store-public {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.arcane-store-note {
+    margin: 4px 0 0;
+    color: #8b949e;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.arcane-store input,
+.arcane-store textarea,
+.arcane-store-modal input,
+.arcane-store-modal textarea {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.arcane-store-gallery {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.arcane-store-featured-row {
+    grid-column: 1 / -1;
+}
+
+.arcane-store-gallery > .arcane-store-empty {
+    grid-column: 1 / -1;
+}
+
+.arcane-store-tile {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.arcane-store-tile.is-default {
+    border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.arcane-store-tile,
+.arcane-store-featured-row {
+    width: 100%;
+}
+
+.arcane-store-tile-shot {
+    position: relative;
+    display: block;
+    align-self: stretch;
+    box-sizing: border-box;
+    aspect-ratio: 3 / 1;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+    overflow: hidden;
+    background-color: #10141b;
+    background-position: center;
+    background-size: 118% auto;
+    background-repeat: no-repeat;
+}
+
+.arcane-store-featured-row .arcane-store-tile-shot {
+    aspect-ratio: 5 / 1;
+}
+
+.arcane-store-tile-shot.is-zoomable {
+    cursor: pointer;
+}
+
+.arcane-store-tile-caption {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 22px 12px 8px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
+    pointer-events: none;
+}
+
+.arcane-store-tile-caption h4 {
+    margin: 0;
+    color: #f0f2f5;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.arcane-store-featured-row .arcane-store-tile-caption h4 {
+    font-size: 28px;
+}
+
+.arcane-store-tile-caption p {
+    margin: 2px 0 0;
+    color: rgba(240, 242, 245, 0.78);
+    font-size: 12px;
+}
+
+.arcane-store-tile-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px 14px;
+}
+
+.arcane-store-tile .arcane-store-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.arcane-store-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.55);
+    -webkit-app-region: no-drag;
+}
+
+.arcane-store-modal[hidden] {
+    display: none;
+}
+
+.arcane-store-modal-card {
+    width: min(480px, 100%);
+    margin: 0;
+    padding: 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--settings-main-bg, #141820);
+}
+
+.arcane-store-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.arcane-store-modal-head h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+    color: #f0f2f5;
+}
+
+.arcane-store-preview-card {
+    position: relative;
+    max-width: min(960px, 100%);
+}
+
+.arcane-store-preview-card img {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 80px);
+    border-radius: 12px;
+}
+
+.arcane-store-preview-card .arcane-store-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: rgba(0, 0, 0, 0.45);
 }

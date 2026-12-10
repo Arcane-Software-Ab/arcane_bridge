@@ -27,6 +27,7 @@ pub struct HubState {
     guilds_feed: Option<Value>,
     monitor_token: Option<String>,
     news_subscriptions: Value,
+    installed_template: String,
     monitor_views: Vec<Value>,
     monitor_active_pool: bool,
 }
@@ -44,6 +45,7 @@ impl Default for HubState {
             guilds_feed: None,
             monitor_token: None,
             news_subscriptions: json!({}),
+            installed_template: String::new(),
             monitor_views: Vec::new(),
             monitor_active_pool: false,
         }
@@ -246,6 +248,14 @@ impl HubState {
 
     pub fn news_subscriptions(&self) -> Value {
         self.news_subscriptions.clone()
+    }
+
+    pub fn set_installed_template(&mut self, value: &str) {
+        self.installed_template = value.trim().to_string();
+    }
+
+    pub fn installed_template(&self) -> String {
+        self.installed_template.clone()
     }
 
     pub fn clear_monitor_publisher_state(&mut self) {

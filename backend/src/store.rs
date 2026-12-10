@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::auth;
 use crate::hub_runtime::HubControl;
@@ -47,20 +47,33 @@ fn window_size(app: &AppHandle) -> (f64, f64) {
     };
     let size = monitor.size();
     let scale = monitor.scale_factor().max(1.0);
-    let width = (size.width as f64 / scale) * 0.9;
+    let width = (size.width as f64 / scale) * 0.6;
     let height = (size.height as f64 / scale) * 0.75;
     (width.max(880.0), height.max(640.0))
 }
 
-pub fn open_store(app: &AppHandle) -> Result<(), String> {
+pub fn open_store(app: &AppHandle, category: &str) -> Result<(), String> {
+    let page = if category == "news" || category == "templates" {
+        category
+    } else {
+        ""
+    };
     if let Some(window) = app.get_webview_window(STORE_LABEL) {
         window.show().map_err(|error| error.to_string())?;
         window.set_focus().map_err(|error| error.to_string())?;
+        if !page.is_empty() {
+            let _ = window.emit("store-category", page);
+        }
         return Ok(());
     }
 
     let (width, height) = window_size(app);
-    WebviewWindowBuilder::new(app, STORE_LABEL, WebviewUrl::App("store.html".into()))
+    let url = if page.is_empty() {
+        "store.html".to_string()
+    } else {
+        format!("store.html?category={page}")
+    };
+    WebviewWindowBuilder::new(app, STORE_LABEL, WebviewUrl::App(url.into()))
         .title("Arcane Store")
         .inner_size(width, height)
         .min_inner_size(880.0, 640.0)
@@ -128,6 +141,88 @@ pub async fn store_account(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn store_templates(app: AppHandle) -> Result<Value, String> {
+    let client = reqwest::Client::new();
+    let mut request = client.get(format!("{API_BASE_URL}/store/templates"));
+    if let Some(token) = auth::access_token(&app) {
+        request = request.bearer_auth(token);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("Store request failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    response
+        .json()
+        .await
+        .map_err(|error| format!("Invalid store response: {error}"))
+}
+
+#[tauri::command]
+pub async fn store_publish_template(app: AppHandle, payload: Value) -> Result<Value, String> {
+    let token = auth::access_token(&app).ok_or_else(|| "Sign in required".to_string())?;
+    let id = payload.get("id").and_then(Value::as_str).unwrap_or("").trim();
+    let path = if id.is_empty() {
+        "/store/templates"
+    } else {
+        "/store/templates/update"
+    };
+    let response = reqwest::Client::new()
+        .post(format!("{API_BASE_URL}{path}"))
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| format!("Publish failed: {error}"))?;
+    if response.status() == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+        return Err("The layout image is too large. Use a smaller PNG or JPG.".to_string());
+    }
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    response
+        .json()
+        .await
+        .map_err(|error| format!("Invalid store response: {error}"))
+}
+
+#[tauri::command]
+pub async fn store_set_default_template(app: AppHandle, id: String) -> Result<Value, String> {
+    let token = auth::access_token(&app).ok_or_else(|| "Sign in required".to_string())?;
+    let response = reqwest::Client::new()
+        .post(format!("{API_BASE_URL}/store/templates/default"))
+        .bearer_auth(token)
+        .json(&json!({ "id": id }))
+        .send()
+        .await
+        .map_err(|error| format!("Update failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    response
+        .json()
+        .await
+        .map_err(|error| format!("Invalid store response: {error}"))
+}
+
+#[tauri::command]
+pub async fn store_delete_template(app: AppHandle, id: String) -> Result<(), String> {
+    let token = auth::access_token(&app).ok_or_else(|| "Sign in required".to_string())?;
+    let response = reqwest::Client::new()
+        .delete(format!("{API_BASE_URL}/store/templates/{id}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| format!("Delete failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn store_delete(app: AppHandle, kind: String, id: String) -> Result<(), String> {
     let token = auth::access_token(&app).ok_or_else(|| "Sign in required".to_string())?;
     let kind = if kind == "set" { "set" } else { "list" };
@@ -152,10 +247,19 @@ pub fn store_monitor(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub fn store_subscriptions(app: AppHandle) -> Value {
-    app.state::<HubControl>().news_subscriptions()
+    let hub = app.state::<HubControl>();
+    json!({
+        "subscriptions": hub.news_subscriptions(),
+        "templateId": hub.installed_template(),
+    })
 }
 
 #[tauri::command]
 pub fn store_install(app: AppHandle, lists: Value) -> Result<(), String> {
     app.state::<HubControl>().apply_news_lists(lists)
+}
+
+#[tauri::command]
+pub fn store_install_template(app: AppHandle, template: Value) -> Result<(), String> {
+    app.state::<HubControl>().apply_template(template)
 }

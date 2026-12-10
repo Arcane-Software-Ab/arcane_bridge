@@ -37,9 +37,25 @@ impl HubControl {
             .unwrap_or_else(|_| serde_json::json!({}))
     }
 
+    pub fn installed_template(&self) -> String {
+        self.ctx
+            .state
+            .lock()
+            .map(|state| state.installed_template())
+            .unwrap_or_default()
+    }
+
     pub fn apply_news_lists(&self, lists: serde_json::Value) -> Result<(), String> {
         self.ctx
             .send_to_monitor("store.apply", "store-apply", serde_json::json!({ "lists": lists }))
+    }
+
+    pub fn apply_template(&self, template: serde_json::Value) -> Result<(), String> {
+        self.ctx.send_to_monitor(
+            "store.applyTemplate",
+            "store-apply-template",
+            serde_json::json!({ "template": template }),
+        )
     }
 
     pub fn monitor_token(&self) -> Option<String> {

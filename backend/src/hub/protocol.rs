@@ -26,8 +26,9 @@ pub enum HubEvent {
     GlassMarketChanged { spy: f64, iwm: f64, relative: f64 },
     GlassStoriesChanged { stories: Vec<crate::menu_bar::GlassStory> },
     MonitorSessionChanged,
-    OpenStore,
+    OpenStore { category: String },
     StoreStateChanged,
+    StoreCatalogChanged,
 }
 
 pub(crate) type ConnWriter = Arc<dyn Fn(ConnId, &[u8]) + Send + Sync>;
@@ -265,12 +266,12 @@ impl HubContext {
 }
 
 fn msg_id(msg: &Value) -> Option<String> {
-    msg.get("id").map(|v| match v {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    })
+    let id = match msg.get("id")? {
+        Value::String(value) => value.trim().to_string(),
+        Value::Number(value) => value.to_string(),
+        _ => return None,
+    };
+    if id.is_empty() { None } else { Some(id) }
 }
 
 fn notify_view_unzoned(ctx: &HubContext, app_id: &str, payload: &Value) {
@@ -394,13 +395,35 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
             (ctx.notify_event)(HubEvent::MonitorSessionChanged);
         }
         "store.open" => {
-            (ctx.notify_event)(HubEvent::OpenStore);
+            let category = payload
+                .get("category")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            (ctx.notify_event)(HubEvent::OpenStore { category });
         }
         "store.state" => {
+            let mut changed = false;
             if let Ok(mut state) = ctx.state.lock() {
-                state.set_news_subscriptions(payload.get("subscriptions").cloned());
+                if let Some(subscriptions) = payload.get("subscriptions").filter(|value| value.is_object()) {
+                    if state.news_subscriptions() != *subscriptions {
+                        state.set_news_subscriptions(Some(subscriptions.clone()));
+                        changed = true;
+                    }
+                }
+                if let Some(id) = payload.get("templateId").and_then(|value| value.as_str()) {
+                    if state.installed_template() != id {
+                        state.set_installed_template(id);
+                        changed = true;
+                    }
+                }
             }
-            (ctx.notify_event)(HubEvent::StoreStateChanged);
+            if changed {
+                (ctx.notify_event)(HubEvent::StoreStateChanged);
+            }
+        }
+        "store.refresh" => {
+            (ctx.notify_event)(HubEvent::StoreCatalogChanged);
         }
         "watchlist.publish" => {
             if let Ok(mut state) = ctx.state.lock() {
@@ -873,6 +896,7 @@ const MONITOR_PUBLISH_TYPES: &[&str] = &[
     "marketSession.publish",
     "store.open",
     "store.state",
+    "store.refresh",
 ];
 
 pub fn is_forward_to_monitor(msg_type: &str) -> bool {

@@ -13,17 +13,18 @@
                 <div class="arcane-store-main">
                     <aside class="arcane-store-sidebar" aria-label="Store categories">
                         <p class="arcane-store-app">Arcane Monitor</p>
-                        <button type="button" class="arcane-store-nav is-active">News</button>
+                        <button type="button" class="arcane-store-nav is-active" data-store-category="news">News</button>
+                        <button type="button" class="arcane-store-nav" data-store-category="templates">Templates</button>
                     </aside>
                     <div class="arcane-store-content">
                         <header class="arcane-store-header">
                             <div>
-                                <h1 id="arcane-store-title">Arcane Store</h1>
+                                <h1 id="arcane-store-title" data-tauri-drag-region>Arcane Store</h1>
                                 <p class="arcane-store-slogan">Discover, customize, and share your Arcane experience.</p>
                             </div>
                             <button type="button" id="close-arcane-store" class="arcane-store-close" aria-label="Close">×</button>
                         </header>
-                        <div class="arcane-store-body">
+                        <div id="arcane-store-news" class="arcane-store-body">
                             <p id="arcane-store-status" class="arcane-store-status">Loading…</p>
                             <section class="arcane-store-section">
                                 <h3>Official</h3>
@@ -36,8 +37,45 @@
                                 <div id="arcane-store-user" class="arcane-store-grid"></div>
                             </section>
                         </div>
+                        <div id="arcane-store-templates" class="arcane-store-body" hidden>
+                            <section class="arcane-store-section">
+                                <h3>Official</h3>
+                                <div id="arcane-store-template-official" class="arcane-store-gallery"></div>
+                            </section>
+                            <section class="arcane-store-section">
+                                <h3>User</h3>
+                                <div id="arcane-store-template-user" class="arcane-store-gallery"></div>
+                            </section>
+                        </div>
                     </div>
                 </div>
+            </div>
+        </div>
+        <div id="arcane-store-template-modal" class="arcane-store-modal" hidden>
+            <form id="arcane-store-template-edit-form" class="arcane-store-modal-card arcane-store-publish">
+                <div class="arcane-store-modal-head">
+                    <h3>Edit template</h3>
+                    <button type="button" id="arcane-store-template-close" class="arcane-store-close" aria-label="Close">×</button>
+                </div>
+                <input id="arcane-store-template-edit-name" maxlength="80" placeholder="Template name" required />
+                <textarea id="arcane-store-template-edit-description" maxlength="240" placeholder="Description"></textarea>
+                <label class="arcane-store-file">Layout image<input id="arcane-store-template-edit-layout" type="file" accept="image/png,image/jpeg" /></label>
+                <div id="arcane-store-template-public-row">
+                    <label class="arcane-store-public"><input id="arcane-store-template-public" type="checkbox" /> Public</label>
+                    <p class="arcane-store-note">Off: only you can see this template. On: everyone in the store can see it.</p>
+                </div>
+                <p id="arcane-store-template-edit-error" class="arcane-store-status"></p>
+                <div class="arcane-store-actions">
+                    <button type="submit" id="arcane-store-template-edit-submit" class="arcane-store-install">Save</button>
+                    <button type="button" id="arcane-store-template-default" class="arcane-store-delete" hidden>Set as default</button>
+                    <button type="button" id="arcane-store-template-cancel" class="arcane-store-delete">Cancel</button>
+                </div>
+            </form>
+        </div>
+        <div id="arcane-store-preview-modal" class="arcane-store-modal" hidden>
+            <div class="arcane-store-preview-card">
+                <button type="button" id="arcane-store-preview-close" class="arcane-store-close" aria-label="Close">×</button>
+                <img id="arcane-store-preview-image" alt="" />
             </div>
         </div>
         <script src="./store.js"></script>

@@ -13,7 +13,12 @@ let currentKeywordSettings = {
 let storeCatalog = null;
 let monitorConnected = false;
 let currentUserId = "";
+let currentUserEmail = "";
 let currentUserNames = new Set();
+let templateCatalog = { official: [], user: [] };
+let installedTemplateId = "";
+let editingTemplateId = "";
+let editingTemplateOfficial = false;
 const expandedSetIds = new Set();
 
 function listsByIdFromCatalog(catalog) {
@@ -61,28 +66,28 @@ function appendStoreCard(container, { title, meta, description, accentClass, ins
         copy.appendChild(detail);
     }
 
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "arcane-store-install";
-    button.textContent = installed ? "Installed" : "Install";
-    button.disabled = installed || !monitorConnected;
-    if (!monitorConnected) button.title = "Arcane Monitor is not connected";
-    button.addEventListener("click", async () => {
-        if (!monitorConnected) return;
-        button.disabled = true;
-        button.textContent = "Installing…";
-        try {
-            await onInstall();
-        } catch (error) {
-            window.log?.error("Install store item failed:", error);
-            button.disabled = false;
-            button.textContent = "Install";
-        }
-    });
-
     const actions = document.createElement("div");
     actions.className = "arcane-store-actions";
-    actions.appendChild(button);
+    if (installed || monitorConnected) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "arcane-store-install";
+        button.textContent = installed ? "Installed" : "Install";
+        button.disabled = installed;
+        button.addEventListener("click", async () => {
+            if (!monitorConnected || installed) return;
+            button.disabled = true;
+            button.textContent = "Installing…";
+            try {
+                await onInstall();
+            } catch (error) {
+                window.log?.error("Install store item failed:", error);
+                button.disabled = false;
+                button.textContent = "Install";
+            }
+        });
+        actions.appendChild(button);
+    }
     if (onDelete) {
         const remove = document.createElement("button");
         remove.type = "button";
@@ -158,31 +163,33 @@ function appendSetCard(container, set, listsById) {
     toggle.appendChild(chevron);
     toggle.appendChild(copy);
 
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "arcane-store-install";
-    button.textContent = installed ? "Installed" : "Install";
-    button.disabled = installed || !monitorConnected;
-    if (!monitorConnected) button.title = "Arcane Monitor is not connected";
-    button.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        if (!monitorConnected) return;
-        button.disabled = true;
-        button.textContent = "Installing…";
-        try {
-            await installLists(
-                members.map((list) => ({
-                    listType: list.listType,
-                    keywords: list.keywords,
-                    subscription: { id: list.id, setId: set.id },
-                })),
-            );
-        } catch (error) {
-            window.log?.error("Install store item failed:", error);
-            button.disabled = false;
-            button.textContent = "Install";
-        }
-    });
+    let button = null;
+    if (installed || monitorConnected) {
+        button = document.createElement("button");
+        button.type = "button";
+        button.className = "arcane-store-install";
+        button.textContent = installed ? "Installed" : "Install";
+        button.disabled = installed;
+        button.addEventListener("click", async (event) => {
+            event.stopPropagation();
+            if (!monitorConnected || installed) return;
+            button.disabled = true;
+            button.textContent = "Installing…";
+            try {
+                await installLists(
+                    members.map((list) => ({
+                        listType: list.listType,
+                        keywords: list.keywords,
+                        subscription: { id: list.id, setId: set.id },
+                    })),
+                );
+            } catch (error) {
+                window.log?.error("Install store item failed:", error);
+                button.disabled = false;
+                button.textContent = "Install";
+            }
+        });
+    }
 
     const membersEl = document.createElement("div");
     membersEl.className = "arcane-store-set-members";
@@ -218,7 +225,7 @@ function appendSetCard(container, set, listsById) {
 
     const actions = document.createElement("div");
     actions.className = "arcane-store-actions";
-    actions.appendChild(button);
+    if (button) actions.appendChild(button);
     if (ownedStoreItem(set)) {
         const remove = document.createElement("button");
         remove.type = "button";
@@ -347,10 +354,31 @@ document.getElementById("close-arcane-store")?.addEventListener("click", () => {
     invoke("store_close");
 });
 
-function applyInstalledState(subscriptions) {
-    if (!subscriptions || typeof subscriptions !== "object") return;
-    currentKeywordSettings = { ...currentKeywordSettings, subscriptions };
-    if (storeCatalog) renderStoreCatalog(storeCatalog);
+function applyTemplateId(templateId) {
+    const next = templateId == null ? "" : String(templateId);
+    if (next === installedTemplateId) return;
+    installedTemplateId = next;
+    renderTemplateCatalog();
+}
+
+function eventPayload(event) {
+    if (event && typeof event === "object" && Object.prototype.hasOwnProperty.call(event, "payload")) return event.payload;
+    return event;
+}
+
+function applyInstalledState(payload) {
+    const body = typeof payload === "string" ? (() => { try { return JSON.parse(payload); } catch { return payload; } })() : payload;
+    if (typeof body === "string") {
+        applyTemplateId(body);
+        return;
+    }
+    if (!body || typeof body !== "object") return;
+    const subscriptions = body.subscriptions && typeof body.subscriptions === "object" ? body.subscriptions : body;
+    if (subscriptions.blockList !== undefined || subscriptions.bullishList !== undefined || subscriptions.bearishList !== undefined || body.subscriptions) {
+        currentKeywordSettings = { ...currentKeywordSettings, subscriptions };
+        if (storeCatalog) renderStoreCatalog(storeCatalog);
+    }
+    if (typeof body.templateId === "string" || body.templateId === null) applyTemplateId(body.templateId);
 }
 
 function applyMonitor(connected) {
@@ -358,22 +386,326 @@ function applyMonitor(connected) {
     if (next === monitorConnected) return;
     monitorConnected = next;
     if (storeCatalog) renderStoreCatalog(storeCatalog);
+    renderTemplateCatalog();
 }
 
 invoke("store_monitor").then(applyMonitor).catch(() => {});
 window.__TAURI__?.event?.listen?.("store-monitor", (event) => applyMonitor(event.payload));
 
 invoke("store_subscriptions").then(applyInstalledState).catch(() => {});
-window.__TAURI__?.event?.listen?.("store-state", (event) => applyInstalledState(event.payload));
+window.__TAURI__?.event?.listen?.("store-state", (event) => applyInstalledState(eventPayload(event)));
+window.__TAURI__?.event?.listen?.("store-template", (event) => applyTemplateId(eventPayload(event)));
+setInterval(() => {
+    invoke("store_subscriptions")
+        .then((payload) => {
+            const body = eventPayload(payload);
+            if (body && typeof body === "object" && (typeof body.templateId === "string" || body.templateId === null)) {
+                applyTemplateId(body.templateId);
+            }
+        })
+        .catch(() => {});
+}, 1000);
 
 invoke("store_account")
     .then((user) => {
         currentUserId = String(user?.id || "");
         const name = String(user?.name || "").trim().toLowerCase();
         const email = String(user?.email || "").trim().toLowerCase();
+        currentUserEmail = email;
         currentUserNames = new Set([name, email].filter(Boolean));
         if (storeCatalog) renderStoreCatalog(storeCatalog);
+        renderTemplateCatalog();
     })
     .catch(() => {});
 
+function canEditTemplate(item) {
+    const authorId = String(item?.authorId || "");
+    if (currentUserId && authorId && authorId === currentUserId) return true;
+    return item?.official === true && currentUserEmail.endsWith("@arcanemonitor.com");
+}
+
+function readImageFile(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ type: file.type, data: String(reader.result || "") });
+        reader.onerror = () => reject(new Error("Image could not be read"));
+        reader.readAsDataURL(file);
+    });
+}
+
+function showTemplateDefaultButton(item) {
+    const button = document.getElementById("arcane-store-template-default");
+    if (!button) return;
+    const canSet = item?.official === true && currentUserEmail.endsWith("@arcanemonitor.com") && !item?.default;
+    button.hidden = !canSet;
+    button.disabled = false;
+}
+
+function closeTemplateModal() {
+    editingTemplateId = "";
+    document.getElementById("arcane-store-template-edit-form")?.reset();
+    const modal = document.getElementById("arcane-store-template-modal");
+    if (modal) modal.hidden = true;
+    const error = document.getElementById("arcane-store-template-edit-error");
+    if (error) error.textContent = "";
+    const submit = document.getElementById("arcane-store-template-edit-submit");
+    if (submit) {
+        submit.disabled = false;
+        submit.textContent = "Save";
+    }
+    showTemplateDefaultButton(null);
+}
+
+function openTemplateModal(item) {
+    editingTemplateId = String(item?.id || "");
+    editingTemplateOfficial = item?.official === true;
+    const publicRow = document.getElementById("arcane-store-template-public-row");
+    const publicInput = document.getElementById("arcane-store-template-public");
+    if (publicRow) publicRow.hidden = editingTemplateOfficial;
+    if (publicInput) publicInput.checked = item?.public === true;
+    const nameInput = document.getElementById("arcane-store-template-edit-name");
+    const descriptionInput = document.getElementById("arcane-store-template-edit-description");
+    if (nameInput) nameInput.value = item?.name || "";
+    if (descriptionInput) descriptionInput.value = item?.description || "";
+    const error = document.getElementById("arcane-store-template-edit-error");
+    if (error) error.textContent = "";
+    const modal = document.getElementById("arcane-store-template-modal");
+    if (modal) modal.hidden = false;
+    showTemplateDefaultButton(item);
+}
+
+function createTemplateCard(item) {
+        const card = document.createElement("article");
+        card.className = item.default ? "arcane-store-tile is-default" : "arcane-store-tile";
+        const shot = document.createElement("div");
+        shot.className = "arcane-store-tile-shot";
+        if (item.layoutImage) {
+            shot.classList.add("is-zoomable");
+            shot.style.backgroundImage = `url("${item.layoutImage}")`;
+            shot.setAttribute("role", "button");
+            shot.tabIndex = 0;
+            shot.addEventListener("click", () => openTemplatePreview(item.layoutImage, item.name));
+        }
+        const caption = document.createElement("div");
+        caption.className = "arcane-store-tile-caption";
+        const heading = document.createElement("h4");
+        heading.textContent = item.name || "Template";
+        const line = document.createElement("p");
+        line.textContent = item.default ? `${item.authorName || "Arcane"} · Default` : item.authorName || "Arcane";
+        caption.appendChild(heading);
+        caption.appendChild(line);
+        shot.appendChild(caption);
+        const body = document.createElement("div");
+        body.className = "arcane-store-tile-body";
+        const copy = document.createElement("div");
+        copy.className = "arcane-store-copy";
+        if (item.description) {
+            const detail = document.createElement("p");
+            detail.className = "arcane-store-description";
+            detail.textContent = item.description;
+            copy.appendChild(detail);
+        }
+        const actions = document.createElement("div");
+        actions.className = "arcane-store-actions";
+        const installed = installedTemplateId && installedTemplateId === String(item.id || "");
+        if (installed || monitorConnected) {
+            const install = document.createElement("button");
+            install.type = "button";
+            install.className = "arcane-store-install";
+            install.textContent = installed ? "Installed" : "Install";
+            install.disabled = installed;
+            install.addEventListener("click", async () => {
+                if (!monitorConnected || installed) return;
+                install.disabled = true;
+                install.textContent = "Installing…";
+                try {
+                    await invoke("store_install_template", {
+                        template: {
+                            id: item.id,
+                            name: item.name,
+                            zones: item.zones,
+                            preferences: item.preferences || {},
+                        },
+                    });
+                    installedTemplateId = String(item.id || "");
+                    renderTemplateCatalog();
+                } catch (error) {
+                    window.log?.error("Install template failed:", error);
+                    install.textContent = "Install";
+                    install.disabled = false;
+                }
+            });
+            actions.appendChild(install);
+        }
+        if (canEditTemplate(item)) {
+            const edit = document.createElement("button");
+            edit.type = "button";
+            edit.className = "arcane-store-delete";
+            edit.textContent = "Edit";
+            edit.addEventListener("click", () => openTemplateModal(item));
+            actions.appendChild(edit);
+        }
+        if (item.official !== true && ownedStoreItem(item)) {
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "arcane-store-delete";
+            remove.textContent = "Delete";
+            remove.addEventListener("click", async () => {
+                remove.disabled = true;
+                try {
+                    await invoke("store_delete_template", { id: String(item.id || "") });
+                    await loadStoreTemplates();
+                } catch (error) {
+                    window.log?.error("Delete template failed:", error);
+                    remove.disabled = false;
+                }
+            });
+            actions.appendChild(remove);
+        }
+        if (item.description) body.appendChild(copy);
+        if (actions.childElementCount) body.appendChild(actions);
+        card.appendChild(shot);
+        card.appendChild(body);
+        return card;
+}
+
+function renderTemplateGroup(container, items, emptyText, featured) {
+    if (!container) return;
+    container.innerHTML = "";
+    if (featured) {
+        const row = document.createElement("div");
+        row.className = "arcane-store-featured-row";
+        row.appendChild(createTemplateCard(featured));
+        container.appendChild(row);
+    }
+    if (!items.length) {
+        if (featured) return;
+        const empty = document.createElement("p");
+        empty.className = "arcane-store-empty";
+        empty.textContent = emptyText;
+        container.appendChild(empty);
+        return;
+    }
+    items.forEach((item) => container.appendChild(createTemplateCard(item)));
+}
+
+function renderTemplateCatalog() {
+    const official = templateCatalog.official || [];
+    const featured = official.find((item) => item.default) || null;
+    const rest = featured ? official.filter((item) => item.id !== featured.id) : official;
+    renderTemplateGroup(document.getElementById("arcane-store-template-official"), rest, "No official templates", featured);
+    renderTemplateGroup(document.getElementById("arcane-store-template-user"), templateCatalog.user || [], "No user templates yet");
+}
+
+async function loadStoreTemplates() {
+    try {
+        const result = await invoke("store_templates");
+        if (!result?.ok) return;
+        templateCatalog = { official: result.official || [], user: result.user || [] };
+        renderTemplateCatalog();
+    } catch (error) {
+        window.log?.error("Open templates failed:", error);
+    }
+}
+
+document.getElementById("arcane-store-template-cancel")?.addEventListener("click", closeTemplateModal);
+document.getElementById("arcane-store-template-close")?.addEventListener("click", closeTemplateModal);
+document.getElementById("arcane-store-template-default")?.addEventListener("click", async () => {
+    const button = document.getElementById("arcane-store-template-default");
+    const error = document.getElementById("arcane-store-template-edit-error");
+    if (!editingTemplateId || !button) return;
+    button.disabled = true;
+    if (error) error.textContent = "";
+    try {
+        const result = await invoke("store_set_default_template", { id: editingTemplateId });
+        if (!result?.ok) throw new Error(result?.error || "Could not set default");
+        button.hidden = true;
+        await loadStoreTemplates();
+    } catch (err) {
+        if (error) error.textContent = err?.message || "Could not set default";
+        button.disabled = false;
+    }
+});
+
+document.getElementById("arcane-store-template-edit-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = document.getElementById("arcane-store-template-edit-error");
+    const submit = document.getElementById("arcane-store-template-edit-submit");
+    const name = document.getElementById("arcane-store-template-edit-name")?.value.trim() || "";
+    const description = document.getElementById("arcane-store-template-edit-description")?.value.trim() || "";
+    const layoutFile = document.getElementById("arcane-store-template-edit-layout")?.files?.[0];
+    if (submit) {
+        submit.disabled = true;
+        submit.textContent = "Saving…";
+    }
+    if (error) error.textContent = "";
+    try {
+        const payload = { id: editingTemplateId, name, description };
+        if (!editingTemplateOfficial) payload.public = document.getElementById("arcane-store-template-public")?.checked === true;
+        if (layoutFile) payload.layoutImage = await readImageFile(layoutFile);
+        const result = await invoke("store_publish_template", { payload });
+        if (!result?.ok) throw new Error(result?.error || "Could not save");
+        closeTemplateModal();
+        await loadStoreTemplates();
+    } catch (err) {
+        if (error) error.textContent = err?.message || String(err) || "Could not save";
+        if (submit) {
+            submit.disabled = false;
+            submit.textContent = "Save";
+        }
+    }
+});
+
+function openTemplatePreview(src, name) {
+    const image = document.getElementById("arcane-store-preview-image");
+    const modal = document.getElementById("arcane-store-preview-modal");
+    if (!src || !image || !modal) return;
+    image.src = src;
+    image.alt = name || "Template";
+    modal.hidden = false;
+}
+
+function closeTemplatePreview() {
+    const modal = document.getElementById("arcane-store-preview-modal");
+    const image = document.getElementById("arcane-store-preview-image");
+    if (modal) modal.hidden = true;
+    if (image) {
+        image.removeAttribute("src");
+        image.alt = "";
+    }
+}
+
+document.getElementById("arcane-store-preview-close")?.addEventListener("click", closeTemplatePreview);
+document.getElementById("arcane-store-preview-modal")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeTemplatePreview();
+});
+
+function showStoreCategory(category) {
+    if (category !== "news" && category !== "templates") return;
+    document.querySelectorAll("[data-store-category]").forEach((item) => {
+        item.classList.toggle("is-active", item.dataset.storeCategory === category);
+    });
+    const news = document.getElementById("arcane-store-news");
+    const templates = document.getElementById("arcane-store-templates");
+    if (news) news.hidden = category !== "news";
+    if (templates) templates.hidden = category !== "templates";
+}
+
+document.querySelectorAll("[data-store-category]").forEach((button) => {
+    button.addEventListener("click", () => showStoreCategory(button.dataset.storeCategory));
+});
+
+document.getElementById("arcane-store-title")?.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    const drag = window.__TAURI__?.window?.getCurrentWindow?.().startDragging?.();
+    if (drag?.catch) drag.catch(() => {});
+});
+
+showStoreCategory(new URLSearchParams(window.location.search).get("category"));
+window.__TAURI__?.event?.listen?.("store-category", (event) => showStoreCategory(event.payload));
+
 loadStoreCatalog();
+loadStoreTemplates();
+window.__TAURI__?.event?.listen?.("store-templates", () => {
+    loadStoreTemplates();
+});

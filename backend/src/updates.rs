@@ -1,5 +1,6 @@
 //! In-app updates via tauri-plugin-updater (GitHub Releases JSON).
-//! Checks on boot and every hour. The tray offers install only when one is found.
+//! Release builds download, install, and restart on boot and every hour.
+//! A dev run only checks. The tray can still install if the automatic install fails.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -65,13 +66,17 @@ pub async fn install_pending(app: &AppHandle) -> Result<(), String> {
     app.restart();
 }
 
-/// Boot check, then poll once per hour. Does not install until the user chooses it.
+/// Boot check, then once per hour. Release builds install and restart when one is found.
 #[cfg(desktop)]
 pub fn spawn_auto_updater(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             if let Err(error) = check_for_update(&app).await {
                 eprintln!("[arcane-bridge] auto-update: {error}");
+            } else if !cfg!(debug_assertions) && pending_version().is_some() {
+                if let Err(error) = install_pending(&app).await {
+                    eprintln!("[arcane-bridge] auto-update: {error}");
+                }
             }
             tokio::time::sleep(AUTO_UPDATE_INTERVAL).await;
         }

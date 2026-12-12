@@ -356,6 +356,8 @@ pub fn run() {
             store::store_publish_template,
             store::store_set_default_template,
             store::store_account,
+            store::store_checkout,
+            store::store_billing_portal,
             store::store_delete,
             store::store_delete_template,
             store::store_install,

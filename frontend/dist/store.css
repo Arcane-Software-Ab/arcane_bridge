@@ -95,12 +95,16 @@ body {
 }
 
 .arcane-store-app {
-    margin: 0 4px 6px;
+    margin: 14px 4px 6px;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: #8b949e;
+}
+
+.arcane-store-app:first-child {
+    margin-top: 0;
 }
 
 .arcane-store-nav {
@@ -113,10 +117,14 @@ body {
     text-align: left;
     font-size: var(--font-size-body);
     font-weight: 650;
-    margin-left: 12px;
-    width: calc(100% - 12px);
+    width: 100%;
     padding: 10px 12px;
     cursor: pointer;
+}
+
+.arcane-store-app ~ .arcane-store-nav {
+    margin-left: 12px;
+    width: calc(100% - 12px);
 }
 
 .arcane-store-nav + .arcane-store-nav {
@@ -207,6 +215,16 @@ body {
 
 .arcane-store-plan .arcane-store-install {
     margin-top: auto;
+}
+
+.arcane-store-plan-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: auto;
+}
+
+.arcane-store-plan-actions .arcane-store-install {
+    margin-top: 0;
 }
 
 .arcane-store-section h3 {

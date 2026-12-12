@@ -12,8 +12,9 @@
             <div class="arcane-store-panel">
                 <div class="arcane-store-main">
                     <aside class="arcane-store-sidebar" aria-label="Store categories">
-                        <p class="arcane-store-app">Arcane Monitor</p>
+                        <p class="arcane-store-app">Arcane</p>
                         <button type="button" class="arcane-store-nav is-active" data-store-category="home">Home</button>
+                        <p class="arcane-store-app">Arcane Monitor</p>
                         <button type="button" class="arcane-store-nav" data-store-category="news">News</button>
                         <button type="button" class="arcane-store-nav" data-store-category="templates">Templates</button>
                     </aside>
@@ -26,7 +27,12 @@
                             <button type="button" id="close-arcane-store" class="arcane-store-close" aria-label="Close">×</button>
                         </header>
                         <div id="arcane-store-home" class="arcane-store-body">
-                            <section class="arcane-store-section">
+                            <section class="arcane-store-section" id="arcane-store-account-plans">
+                                <h3>Your plans</h3>
+                                <p id="arcane-store-plans-status" class="arcane-store-status"></p>
+                                <div id="arcane-store-user-plans" class="arcane-store-plans"></div>
+                            </section>
+                            <section class="arcane-store-section" id="arcane-store-product-cards">
                                 <h3>Our products</h3>
                                 <div class="arcane-store-plans">
                                     <article class="arcane-store-plan">

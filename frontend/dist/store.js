@@ -406,6 +406,116 @@ setInterval(() => {
         .catch(() => {});
 }, 1000);
 
+const PLAN_LABELS = {
+    monitor: { name: "Arcane Monitor", kicker: "Monitor" },
+    beta: { name: "Arcane Beta", kicker: "Beta access" },
+    bundle: { name: "Monitor + Beta", kicker: "Bundle" },
+};
+
+function escapeStoreText(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function planIsActive(plan) {
+    if (plan?.status !== "active") return false;
+    if (plan.autoRenew === true) return true;
+    if (!plan.endsAt) return true;
+    const endsAt = new Date(plan.endsAt).getTime();
+    return !Number.isFinite(endsAt) || endsAt > Date.now();
+}
+
+function formatPlanDate(date) {
+    if (!date) return "Not available";
+    const parsed = new Date(date);
+    if (Number.isNaN(parsed.getTime())) return "Not available";
+    return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(parsed);
+}
+
+function renderAccountPlans(user) {
+    const section = document.getElementById("arcane-store-account-plans");
+    const products = document.getElementById("arcane-store-product-cards");
+    const status = document.getElementById("arcane-store-plans-status");
+    const list = document.getElementById("arcane-store-user-plans");
+    if (!section || !status || !list) return;
+    const signedIn = user?.signedIn === true && String(user.id || "").length > 0;
+    section.hidden = !signedIn;
+    if (products) products.hidden = signedIn;
+    if (!signedIn) {
+        list.innerHTML = "";
+        status.textContent = "";
+        return;
+    }
+
+    const plans = user.plans && typeof user.plans === "object" ? user.plans : {};
+    const betaOpen = user.planEligibility?.betaProgram !== false;
+    const cards = Object.entries(PLAN_LABELS).map(([id, labels]) => {
+        const plan = plans[id] || {};
+        const active = planIsActive(plan);
+        return { id, ...labels, plan, active };
+    });
+    const activePlans = cards.filter((card) => card.active);
+    const inactivePlans = cards.filter((card) => !card.active && (betaOpen || (card.id !== "beta" && card.id !== "bundle")));
+    const stripeCustomerId = cards.map((card) => card.plan.stripeCustomerId).find(Boolean) || "";
+    status.innerHTML = stripeCustomerId
+        ? `<button type="button" class="arcane-store-install" data-billing-portal="true">Manage subscription</button>`
+        : activePlans.length
+          ? ""
+          : "No active plans.";
+
+    const activeHtml = activePlans
+        .map((card) => {
+            const canceled = card.plan.cancelAtPeriodEnd === true;
+            return `<article class="arcane-store-plan">
+                <p class="arcane-store-plan-status">${canceled ? "Canceled" : "Active"}</p>
+                <h4>${escapeStoreText(card.name)}</h4>
+                <p>${escapeStoreText(card.kicker)}</p>
+                <p>Started ${escapeStoreText(formatPlanDate(card.plan.startsAt))}</p>
+                <p>Ends ${escapeStoreText(formatPlanDate(card.plan.endsAt))}</p>
+            </article>`;
+        })
+        .join("");
+    const inactiveHtml = inactivePlans
+        .map(
+            (card) => `<article class="arcane-store-plan">
+                <p class="arcane-store-plan-status">Inactive</p>
+                <h4>${escapeStoreText(card.name)}</h4>
+                <p>${escapeStoreText(card.kicker)}</p>
+                <div class="arcane-store-plan-actions">
+                    <button type="button" class="arcane-store-install" data-checkout-plan="${card.id}" data-checkout-interval="month">Monthly</button>
+                    <button type="button" class="arcane-store-install" data-checkout-plan="${card.id}" data-checkout-interval="year">Yearly</button>
+                </div>
+            </article>`,
+        )
+        .join("");
+    list.innerHTML = activeHtml + inactiveHtml;
+}
+
+document.getElementById("arcane-store-account-plans")?.addEventListener("click", (event) => {
+    const portal = event.target.closest("[data-billing-portal]");
+    const checkout = event.target.closest("[data-checkout-plan]");
+    if (!portal && !checkout) return;
+    const button = portal || checkout;
+    button.disabled = true;
+    const task = portal
+        ? invoke("store_billing_portal")
+        : invoke("store_checkout", {
+              plan: checkout.dataset.checkoutPlan,
+              interval: checkout.dataset.checkoutInterval,
+          });
+    task
+        .catch((error) => {
+            const status = document.getElementById("arcane-store-plans-status");
+            if (status) status.textContent = String(error || "Could not open Stripe.");
+        })
+        .finally(() => {
+            button.disabled = false;
+        });
+});
+
 invoke("store_account")
     .then((user) => {
         currentUserId = String(user?.id || "");
@@ -413,10 +523,16 @@ invoke("store_account")
         const email = String(user?.email || "").trim().toLowerCase();
         currentUserEmail = email;
         currentUserNames = new Set([name, email].filter(Boolean));
+        renderAccountPlans(user);
         if (storeCatalog) renderStoreCatalog(storeCatalog);
         renderTemplateCatalog();
     })
     .catch(() => {});
+
+function canDeleteTemplate(item) {
+    if (item?.official === true) return currentUserEmail.endsWith("@arcanemonitor.com");
+    return ownedStoreItem(item);
+}
 
 function canEditTemplate(item) {
     const authorId = String(item?.authorId || "");
@@ -529,8 +645,12 @@ function createTemplateCard(item) {
                         template: {
                             id: item.id,
                             name: item.name,
+                            description: item.description || "",
+                            layoutImage: item.layoutImage || "",
+                            public: item.public === true,
                             zones: item.zones,
                             preferences: item.preferences || {},
+                            viewSettings: item.viewSettings || {},
                         },
                     });
                     installedTemplateId = String(item.id || "");
@@ -548,10 +668,32 @@ function createTemplateCard(item) {
             edit.type = "button";
             edit.className = "arcane-store-delete";
             edit.textContent = "Edit";
-            edit.addEventListener("click", () => openTemplateModal(item));
+            edit.addEventListener("click", async () => {
+                if (!monitorConnected) return;
+                edit.disabled = true;
+                try {
+                    await invoke("store_install_template", {
+                        template: {
+                            id: item.id,
+                            name: item.name,
+                            description: item.description || "",
+                            layoutImage: item.layoutImage || "",
+                            public: item.public === true,
+                            zones: item.zones,
+                            preferences: item.preferences || {},
+                            viewSettings: item.viewSettings || {},
+                            edit: true,
+                        },
+                    });
+                    invoke("store_close");
+                } catch (error) {
+                    window.log?.error("Edit template failed:", error);
+                    edit.disabled = false;
+                }
+            });
             actions.appendChild(edit);
         }
-        if (item.official !== true && ownedStoreItem(item)) {
+        if (canDeleteTemplate(item)) {
             const remove = document.createElement("button");
             remove.type = "button";
             remove.className = "arcane-store-delete";

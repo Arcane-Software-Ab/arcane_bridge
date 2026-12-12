@@ -14,21 +14,8 @@ const STORE_LABEL: &str = "bridge-store";
 struct ErrorPayload {
     error: Option<String>,
     message: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ProfileUser {
-    #[serde(default, rename = "_id", alias = "id")]
-    id: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    email: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ProfileBody {
-    user: Option<ProfileUser>,
+    #[serde(rename = "statusMessage")]
+    status_message: Option<String>,
 }
 
 async fn error_message(response: reqwest::Response) -> String {
@@ -37,7 +24,7 @@ async fn error_message(response: reqwest::Response) -> String {
         .json::<ErrorPayload>()
         .await
         .ok()
-        .and_then(|payload| payload.error.or(payload.message))
+        .and_then(|payload| payload.error.or(payload.message).or(payload.status_message))
         .unwrap_or_else(|| format!("Request failed: {status}"))
 }
 
@@ -55,6 +42,13 @@ fn window_size(app: &AppHandle) -> (f64, f64) {
 fn open_site_url(url: &str) -> Result<(), String> {
     if !url.starts_with("https://arcanemonitor.com/") && url != "https://arcanemonitor.com" {
         return Err("That link is not on arcanemonitor.com".to_string());
+    }
+    open_external_url(url)
+}
+
+fn open_external_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Refusing to open a non-https link".to_string());
     }
     let mut command = {
         #[cfg(target_os = "macos")]
@@ -164,7 +158,7 @@ pub async fn store_catalog() -> Result<Value, String> {
 #[tauri::command]
 pub async fn store_account(app: AppHandle) -> Result<Value, String> {
     let Some(token) = auth::access_token(&app) else {
-        return Ok(json!({ "id": "", "name": "", "email": "" }));
+        return Ok(json!({ "signedIn": false, "id": "", "name": "", "email": "" }));
     };
     let response = reqwest::Client::new()
         .get(format!("{API_BASE_URL}/auth/profile"))
@@ -173,19 +167,62 @@ pub async fn store_account(app: AppHandle) -> Result<Value, String> {
         .await
         .map_err(|error| format!("Profile request failed: {error}"))?;
     if !response.status().is_success() {
-        return Ok(json!({ "id": "", "name": "", "email": "" }));
+        return Ok(json!({ "signedIn": false, "id": "", "name": "", "email": "" }));
     }
-    let body: ProfileBody = response.json().await.unwrap_or(ProfileBody { user: None });
-    let user = body.user.unwrap_or(ProfileUser {
-        id: None,
-        name: None,
-        email: None,
-    });
+    let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    let user = body.get("user").cloned().unwrap_or_else(|| json!({}));
+    let id = user
+        .get("_id")
+        .or_else(|| user.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     Ok(json!({
-        "id": user.id.unwrap_or_default(),
-        "name": user.name.unwrap_or_default(),
-        "email": user.email.unwrap_or_default(),
+        "signedIn": !id.is_empty(),
+        "id": id,
+        "name": user.get("name").and_then(Value::as_str).unwrap_or(""),
+        "email": user.get("email").and_then(Value::as_str).unwrap_or(""),
+        "role": user.get("role").and_then(Value::as_str).unwrap_or("client"),
+        "plans": user.get("plans").cloned().unwrap_or_else(|| json!({})),
+        "isBmcMember": user.get("isBmcMember").and_then(Value::as_bool).unwrap_or(false),
+        "supporterOfferEligible": user.get("supporterOfferEligible").and_then(Value::as_bool).unwrap_or(false),
+        "planEligibility": user.get("planEligibility").cloned().unwrap_or_else(|| json!({ "betaProgram": true })),
+        "bmcMembershipEndsAt": user.get("bmcMembershipEndsAt").cloned().unwrap_or(Value::Null),
     }))
+}
+
+const SITE_ORIGIN: &str = "https://arcanemonitor.com";
+
+async fn open_stripe_session(app: &AppHandle, path: &str, body: Value) -> Result<(), String> {
+    let token = auth::access_token(app).ok_or_else(|| "Sign in required".to_string())?;
+    let response = reqwest::Client::new()
+        .post(format!("{SITE_ORIGIN}{path}"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|error| format!("Checkout request failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(error_message(response).await);
+    }
+    let payload: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("Invalid checkout response: {error}"))?;
+    let url = payload
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Stripe did not return a checkout address.".to_string())?;
+    open_external_url(url)
+}
+
+#[tauri::command]
+pub async fn store_checkout(app: AppHandle, plan: String, interval: String) -> Result<(), String> {
+    open_stripe_session(&app, "/api/stripe/checkout", json!({ "plan": plan, "interval": interval })).await
+}
+
+#[tauri::command]
+pub async fn store_billing_portal(app: AppHandle) -> Result<(), String> {
+    open_stripe_session(&app, "/api/stripe/portal", json!({})).await
 }
 
 #[tauri::command]

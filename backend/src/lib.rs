@@ -221,9 +221,7 @@ fn spawn_status_listener(app: AppHandle, rx: Receiver<BridgeStatus>, state: Shar
                 emit_console_update(&handle, &state);
                 let apps = zone_mode::zone_apps(&handle.state::<hub_runtime::HubControl>());
                 let _ = handle.emit("zone-mode-apps-updated", apps);
-                if let Some(window) = handle.get_webview_window("bridge-store") {
-                    let _ = window.emit("store-monitor", status.apps.monitor);
-                }
+                store::emit_store_apps(&handle, &status.apps);
             });
         }
     });
@@ -364,6 +362,8 @@ pub fn run() {
             store::store_install_template,
             store::store_subscriptions,
             store::store_monitor,
+            store::store_packages,
+            store::store_package_open,
             store::store_close,
             store::store_open_site
         ])

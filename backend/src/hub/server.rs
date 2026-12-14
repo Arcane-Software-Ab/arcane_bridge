@@ -86,6 +86,17 @@ impl HubControl {
             .is_some()
     }
 
+    pub fn glass_connected(&self) -> bool {
+        self.ctx
+            .registry
+            .lock()
+            .ok()
+            .and_then(|registry| {
+                registry.connection_for_role(crate::hub::connections::ClientRole::Glass)
+            })
+            .is_some()
+    }
+
     pub fn monitor_views(&self) -> Vec<serde_json::Value> {
         self.ctx
             .state

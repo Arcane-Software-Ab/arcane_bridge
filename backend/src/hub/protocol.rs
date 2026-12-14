@@ -179,6 +179,92 @@ impl HubContext {
         self.fanout("vault.update", payload, &subs);
     }
 
+    pub fn broadcast_glass_stories(&self) {
+        let subs = self.subscriber_ids(|r| r.glass_stories_subscribers());
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.glass_stories_payload())
+            .unwrap_or(json!({ "stories": [] }));
+        self.fanout("glass.stories.update", payload, &subs);
+    }
+
+    pub fn broadcast_infobar(&self) {
+        let subs = self.subscriber_ids(|r| r.infobar_subscribers());
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.infobar_payload())
+            .unwrap_or(json!({ "posts": [] }));
+        self.fanout("infobar.update", payload, &subs);
+    }
+
+    pub fn broadcast_glass_market(&self) {
+        let subs = self.subscriber_ids(|r| r.glass_market_subscribers());
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.glass_market_payload())
+            .unwrap_or(json!({ "spy": null, "iwm": null, "relative": null }));
+        self.fanout("glass.market.update", payload, &subs);
+    }
+
+    pub fn broadcast_market_temp(&self) {
+        let subs = self.subscriber_ids(|r| r.market_temp_subscribers());
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.market_temp_payload())
+            .unwrap_or(json!({ "marketTemp": null }));
+        self.fanout("marketTemp.update", payload, &subs);
+    }
+
+    pub fn broadcast_market_session(&self) {
+        let subs = self.subscriber_ids(|r| r.market_session_subscribers());
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.market_session_payload())
+            .unwrap_or(json!({ "label": null }));
+        self.fanout("marketSession.update", payload, &subs);
+    }
+
+    pub fn broadcast_share(&self, channel: &str) {
+        let subs = self
+            .registry
+            .lock()
+            .map(|reg| reg.share_subscriber_ids(channel))
+            .unwrap_or_default();
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.share_payload(channel))
+            .unwrap_or(json!({
+                "channel": channel,
+                "publisherId": null,
+                "data": null
+            }));
+        self.fanout("share.update", payload, &subs);
+    }
+
     pub fn broadcast_caster_account(&self) {
         let subs = self.subscriber_ids(|r| r.caster_account_subscribers());
         if subs.is_empty() {
@@ -292,6 +378,19 @@ fn notify_view_unzoned(ctx: &HubContext, app_id: &str, payload: &Value) {
             .unwrap_or("unknown")
             .to_string(),
     });
+}
+
+fn share_channel_name(payload: &Value) -> Option<String> {
+    let name = payload.get("channel").and_then(Value::as_str)?.trim();
+    let ok = (1..=64).contains(&name.len())
+        && name.contains('.')
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-');
+    if ok { Some(name.to_string()) } else { None }
 }
 
 pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
@@ -813,14 +912,96 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
         "glass.stories.publish" => {
             let stories = crate::menu_bar::stories_from_glass_payload(&payload);
             if !stories.is_empty() {
+                if let Ok(value) = serde_json::to_value(&stories) {
+                    if let Ok(mut state) = ctx.state.lock() {
+                        state.set_glass_stories(value);
+                    }
+                }
+                ctx.broadcast_glass_stories();
                 (ctx.notify_event)(HubEvent::GlassStoriesChanged { stories });
             }
+        }
+        "glass.stories.subscribe" => {
+            if let Ok(mut reg) = ctx.registry.lock() {
+                reg.glass_stories_subscribers_mut().insert(conn);
+            }
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.glass_stories_payload())
+                .unwrap_or(json!({ "stories": [] }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "glass.stories.snapshot",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "glass.stories.request" => {
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.glass_stories_payload())
+                .unwrap_or(json!({ "stories": [] }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "glass.stories.response",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
         }
         "infobar.publish" => {
             let stories = crate::menu_bar::posts_from_infobar_payload(&payload);
             if !stories.is_empty() {
+                if let Ok(value) = serde_json::to_value(&stories) {
+                    if let Ok(mut state) = ctx.state.lock() {
+                        state.set_infobar_posts(value);
+                    }
+                }
+                ctx.broadcast_infobar();
                 (ctx.notify_event)(HubEvent::GlassStoriesChanged { stories });
             }
+        }
+        "infobar.subscribe" => {
+            if let Ok(mut reg) = ctx.registry.lock() {
+                reg.infobar_subscribers_mut().insert(conn);
+            }
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.infobar_payload())
+                .unwrap_or(json!({ "posts": [] }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "infobar.snapshot",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "infobar.request" => {
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.infobar_payload())
+                .unwrap_or(json!({ "posts": [] }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "infobar.response",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
         }
         "glass.market.publish" => {
             let spy = payload.get("spy").and_then(Value::as_f64);
@@ -837,9 +1018,48 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                 });
             if let (Some(spy), Some(iwm), Some(relative)) = (spy, iwm, relative) {
                 if spy.is_finite() && iwm.is_finite() && relative.is_finite() {
+                    if let Ok(mut state) = ctx.state.lock() {
+                        state.set_glass_market(spy, iwm, relative);
+                    }
+                    ctx.broadcast_glass_market();
                     (ctx.notify_event)(HubEvent::GlassMarketChanged { spy, iwm, relative });
                 }
             }
+        }
+        "glass.market.subscribe" => {
+            if let Ok(mut reg) = ctx.registry.lock() {
+                reg.glass_market_subscribers_mut().insert(conn);
+            }
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.glass_market_payload())
+                .unwrap_or(json!({ "spy": null, "iwm": null, "relative": null }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "glass.market.snapshot",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "glass.market.request" => {
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.glass_market_payload())
+                .unwrap_or(json!({ "spy": null, "iwm": null, "relative": null }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "glass.market.response",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
         }
         "marketTemp.publish" => {
             if let Some(temp) = crate::menu_bar::normalize_market_temp(
@@ -848,20 +1068,183 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                     .or_else(|| payload.get("market_temp"))
                     .and_then(|value| value.as_str()),
             ) {
+                if let Ok(mut state) = ctx.state.lock() {
+                    state.set_market_temp(temp.to_string());
+                }
+                ctx.broadcast_market_temp();
                 (ctx.notify_event)(HubEvent::MarketTempChanged {
                     temp: temp.to_string(),
                 });
             }
         }
+        "marketTemp.subscribe" => {
+            if let Ok(mut reg) = ctx.registry.lock() {
+                reg.market_temp_subscribers_mut().insert(conn);
+            }
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.market_temp_payload())
+                .unwrap_or(json!({ "marketTemp": null }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "marketTemp.snapshot",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "marketTemp.request" => {
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.market_temp_payload())
+                .unwrap_or(json!({ "marketTemp": null }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "marketTemp.response",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
         "marketSession.publish" => {
             if let Some(label) = crate::menu_bar::normalize_session_label(
                 payload.get("label").and_then(|value| value.as_str()),
             ) {
+                if let Ok(mut state) = ctx.state.lock() {
+                    state.set_market_session(label.to_string());
+                }
+                ctx.broadcast_market_session();
                 (ctx.notify_event)(HubEvent::MarketSessionChanged {
                     label: label.to_string(),
                 });
             }
         }
+        "marketSession.subscribe" => {
+            if let Ok(mut reg) = ctx.registry.lock() {
+                reg.market_session_subscribers_mut().insert(conn);
+            }
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.market_session_payload())
+                .unwrap_or(json!({ "label": null }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "marketSession.snapshot",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "marketSession.request" => {
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.market_session_payload())
+                .unwrap_or(json!({ "label": null }));
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "marketSession.response",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "share.publish" => match share_channel_name(&payload) {
+            Some(channel) => match payload.get("data").cloned() {
+                Some(data) => {
+                    if let Ok(mut state) = ctx.state.lock() {
+                        state.publish_share(&channel, id_ref, data);
+                    }
+                    ctx.broadcast_share(&channel);
+                }
+                None => ctx.write(
+                    conn,
+                    &HubContext::error_line(id_ref, "invalid_payload", "share.publish needs data"),
+                ),
+            },
+            None => ctx.write(
+                conn,
+                &HubContext::error_line(
+                    id_ref,
+                    "invalid_channel",
+                    "channel must look like app.name and use letters, numbers, dots, and dashes",
+                ),
+            ),
+        },
+        "share.subscribe" => match share_channel_name(&payload) {
+            Some(channel) => {
+                if let Ok(mut reg) = ctx.registry.lock() {
+                    reg.share_subscribe(&channel, conn);
+                }
+                let snapshot = ctx
+                    .state
+                    .lock()
+                    .map(|s| s.share_payload(&channel))
+                    .unwrap_or(json!({
+                        "channel": channel,
+                        "publisherId": null,
+                        "data": null
+                    }));
+                ctx.write(
+                    conn,
+                    &json!({
+                        "schema": 1,
+                        "type": "share.snapshot",
+                        "id": id_ref,
+                        "payload": snapshot
+                    }),
+                );
+            }
+            None => ctx.write(
+                conn,
+                &HubContext::error_line(
+                    id_ref,
+                    "invalid_channel",
+                    "channel must look like app.name and use letters, numbers, dots, and dashes",
+                ),
+            ),
+        },
+        "share.request" => match share_channel_name(&payload) {
+            Some(channel) => {
+                let snapshot = ctx
+                    .state
+                    .lock()
+                    .map(|s| s.share_payload(&channel))
+                    .unwrap_or(json!({
+                        "channel": channel,
+                        "publisherId": null,
+                        "data": null
+                    }));
+                ctx.write(
+                    conn,
+                    &json!({
+                        "schema": 1,
+                        "type": "share.response",
+                        "id": id_ref,
+                        "payload": snapshot
+                    }),
+                );
+            }
+            None => ctx.write(
+                conn,
+                &HubContext::error_line(
+                    id_ref,
+                    "invalid_channel",
+                    "channel must look like app.name and use letters, numbers, dots, and dashes",
+                ),
+            ),
+        },
         _ => {
             ctx.write(
                 conn,
@@ -975,4 +1358,153 @@ pub fn handle_client_line(ctx: &HubContext, conn: ConnId, line: &str) {
     }
 
     handle_message(ctx, conn, &msg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    fn test_ctx(lines: Arc<StdMutex<Vec<(ConnId, String)>>>) -> HubContext {
+        HubContext {
+            host: "127.0.0.1".into(),
+            port: 47991,
+            version: "test".into(),
+            state: Arc::new(Mutex::new(HubState::default())),
+            registry: Arc::new(Mutex::new(ConnectionRegistry::new())),
+            pending_by_request_id: Arc::new(Mutex::new(HashMap::new())),
+            write_bytes: Arc::new(move |id, bytes| {
+                lines
+                    .lock()
+                    .expect("lines")
+                    .push((id, String::from_utf8_lossy(bytes).to_string()));
+            }),
+            notify_status: Arc::new(|_| {}),
+            notify_event: Arc::new(|_| {}),
+        }
+    }
+
+    fn send(ctx: &HubContext, conn: ConnId, line: &str) {
+        let msg: Value = serde_json::from_str(line).expect("json");
+        handle_message(ctx, conn, &msg);
+    }
+
+    #[test]
+    fn shared_feeds_snapshot_after_publish() {
+        let lines = Arc::new(StdMutex::new(Vec::new()));
+        let ctx = test_ctx(lines.clone());
+
+        send(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"glass.stories.publish","id":"glass","payload":{"stories":[{"headline":"Fed holds"}]}}"#,
+        );
+        send(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"infobar.publish","id":"guilds","payload":{"posts":[{"app":"guilds","text":"Desk note"}]}}"#,
+        );
+        send(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"glass.market.publish","id":"glass","payload":{"spy":1.2,"iwm":0.4}}"#,
+        );
+        send(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"marketTemp.publish","id":"monitor","payload":{"marketTemp":"HOT"}}"#,
+        );
+        send(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"marketSession.publish","id":"monitor","payload":{"label":"OPEN MARKET"}}"#,
+        );
+
+        send(&ctx, 2, r#"{"schema":1,"type":"glass.stories.subscribe","id":"my-app","payload":{}}"#);
+        send(&ctx, 2, r#"{"schema":1,"type":"infobar.request","id":"my-app","payload":{}}"#);
+        send(&ctx, 2, r#"{"schema":1,"type":"glass.market.subscribe","id":"my-app","payload":{}}"#);
+        send(&ctx, 2, r#"{"schema":1,"type":"marketTemp.subscribe","id":"my-app","payload":{}}"#);
+        send(&ctx, 2, r#"{"schema":1,"type":"marketSession.request","id":"my-app","payload":{}}"#);
+
+        let written = lines.lock().expect("lines");
+        let mine: Vec<&str> = written
+            .iter()
+            .filter(|(id, _)| *id == 2)
+            .map(|(_, line)| line.as_str())
+            .collect();
+        let joined = mine.join("\n");
+        assert!(joined.contains("glass.stories.snapshot"));
+        assert!(joined.contains("Fed holds"));
+        assert!(joined.contains("infobar.response"));
+        assert!(joined.contains("Desk note"));
+        assert!(joined.contains("glass.market.snapshot"));
+        assert!(joined.contains("\"relative\":-0.8") || joined.contains("\"relative\": -0.8"));
+        assert!(joined.contains("marketTemp.snapshot"));
+        assert!(joined.contains("\"hot\""));
+        assert!(joined.contains("marketSession.response"));
+        assert!(joined.contains("OPEN MARKET"));
+    }
+
+    #[test]
+    fn shared_feeds_are_empty_until_published() {
+        let lines = Arc::new(StdMutex::new(Vec::new()));
+        let ctx = test_ctx(lines.clone());
+        send(&ctx, 2, r#"{"schema":1,"type":"glass.stories.subscribe","id":"my-app","payload":{}}"#);
+        send(&ctx, 2, r#"{"schema":1,"type":"glass.market.request","id":"my-app","payload":{}}"#);
+        let written = lines.lock().expect("lines");
+        let joined = written
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("\"stories\":[]"));
+        assert!(joined.contains("\"spy\":null"));
+    }
+
+    #[test]
+    fn share_channel_reaches_subscribers() {
+        let lines = Arc::new(StdMutex::new(Vec::new()));
+        let ctx = test_ctx(lines.clone());
+        send(
+            &ctx,
+            2,
+            r#"{"schema":1,"type":"share.subscribe","id":"reader","payload":{"channel":"glass.widgets"}}"#,
+        );
+        send(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"share.publish","id":"glass-app","payload":{"channel":"glass.widgets","data":{"n":3}}}"#,
+        );
+        send(
+            &ctx,
+            3,
+            r#"{"schema":1,"type":"share.request","id":"once","payload":{"channel":"glass.widgets"}}"#,
+        );
+        send(
+            &ctx,
+            4,
+            r#"{"schema":1,"type":"share.publish","id":"glass-app","payload":{"channel":"not a channel","data":{}}}"#,
+        );
+
+        let written = lines.lock().expect("lines");
+        let for_conn = |id: ConnId| -> String {
+            written
+                .iter()
+                .filter(|(conn, _)| *conn == id)
+                .map(|(_, line)| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let reader = for_conn(2);
+        assert!(reader.contains("share.snapshot"));
+        assert!(reader.contains("\"data\":null"));
+        assert!(reader.contains("share.update"));
+        assert!(reader.contains("glass-app"));
+        assert!(reader.contains("\"n\":3"));
+        let once = for_conn(3);
+        assert!(once.contains("share.response"));
+        assert!(once.contains("\"n\":3"));
+        let bad = for_conn(4);
+        assert!(bad.contains("invalid_channel"));
+    }
 }

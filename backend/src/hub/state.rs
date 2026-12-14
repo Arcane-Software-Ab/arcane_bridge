@@ -1,6 +1,7 @@
 //! In-memory hub state — Monitor publishes; Caster publishes feed focus.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Default)]
 struct WatchlistState {
@@ -11,6 +12,11 @@ struct WatchlistState {
     active_ticker: Option<String>,
     active_hero_mode_enabled: bool,
     publisher_user_id: Option<String>,
+}
+
+struct SharedFeed {
+    publisher_id: Option<String>,
+    data: Value,
 }
 
 #[derive(Default)]
@@ -30,6 +36,12 @@ pub struct HubState {
     installed_template: String,
     monitor_views: Vec<Value>,
     monitor_active_pool: bool,
+    glass_stories: Value,
+    infobar_posts: Value,
+    glass_market: Option<(f64, f64, f64)>,
+    market_temp: Option<String>,
+    market_session: Option<String>,
+    shares: HashMap<String, SharedFeed>,
 }
 
 impl Default for HubState {
@@ -48,6 +60,12 @@ impl Default for HubState {
             installed_template: String::new(),
             monitor_views: Vec::new(),
             monitor_active_pool: false,
+            glass_stories: json!([]),
+            infobar_posts: json!([]),
+            glass_market: None,
+            market_temp: None,
+            market_session: None,
+            shares: HashMap::new(),
         }
     }
 }
@@ -230,6 +248,79 @@ impl HubState {
         }
     }
 
+    pub fn set_glass_stories(&mut self, stories: Value) {
+        if stories.is_array() {
+            self.glass_stories = stories;
+        }
+    }
+
+    pub fn glass_stories_payload(&self) -> Value {
+        json!({ "stories": self.glass_stories })
+    }
+
+    pub fn set_infobar_posts(&mut self, posts: Value) {
+        if posts.is_array() {
+            self.infobar_posts = posts;
+        }
+    }
+
+    pub fn infobar_payload(&self) -> Value {
+        json!({ "posts": self.infobar_posts })
+    }
+
+    pub fn set_glass_market(&mut self, spy: f64, iwm: f64, relative: f64) {
+        self.glass_market = Some((spy, iwm, relative));
+    }
+
+    pub fn glass_market_payload(&self) -> Value {
+        match self.glass_market {
+            Some((spy, iwm, relative)) => json!({ "spy": spy, "iwm": iwm, "relative": relative }),
+            None => json!({ "spy": Value::Null, "iwm": Value::Null, "relative": Value::Null }),
+        }
+    }
+
+    pub fn set_market_temp(&mut self, temp: String) {
+        self.market_temp = Some(temp);
+    }
+
+    pub fn market_temp_payload(&self) -> Value {
+        json!({ "marketTemp": self.market_temp })
+    }
+
+    pub fn set_market_session(&mut self, label: String) {
+        self.market_session = Some(label);
+    }
+
+    pub fn market_session_payload(&self) -> Value {
+        json!({ "label": self.market_session })
+    }
+
+    pub fn publish_share(&mut self, channel: &str, publisher_id: Option<&str>, data: Value) {
+        let publisher_id = publisher_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        self.shares.insert(
+            channel.to_string(),
+            SharedFeed { publisher_id, data },
+        );
+    }
+
+    pub fn share_payload(&self, channel: &str) -> Value {
+        match self.shares.get(channel) {
+            Some(feed) => json!({
+                "channel": channel,
+                "publisherId": feed.publisher_id,
+                "data": feed.data,
+            }),
+            None => json!({
+                "channel": channel,
+                "publisherId": Value::Null,
+                "data": Value::Null,
+            }),
+        }
+    }
+
     pub fn set_feed_focus_symbol(&mut self, sym: Option<String>) {
         self.watchlist.feed_focus_symbol = sym;
     }
@@ -270,5 +361,20 @@ impl HubState {
         self.monitor_token = None;
         self.monitor_views.clear();
         self.monitor_active_pool = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HubState;
+
+    #[test]
+    fn shared_payloads_start_empty() {
+        let state = HubState::default();
+        assert_eq!(state.glass_stories_payload()["stories"].as_array().map(|rows| rows.len()), Some(0));
+        assert_eq!(state.infobar_payload()["posts"].as_array().map(|rows| rows.len()), Some(0));
+        assert!(state.glass_market_payload()["spy"].is_null());
+        assert!(state.market_temp_payload()["marketTemp"].is_null());
+        assert!(state.market_session_payload()["label"].is_null());
     }
 }

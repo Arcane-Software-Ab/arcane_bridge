@@ -1,5 +1,8 @@
 //! Arcane Store window. Catalog and delete talk to the API. Install is applied in the monitor.
 
+use std::path::PathBuf;
+use std::process::Command;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -9,6 +12,7 @@ use crate::hub_runtime::HubControl;
 
 const API_BASE_URL: &str = "https://scribe.arcanemonitor.com";
 const STORE_LABEL: &str = "bridge-store";
+const DOWNLOADS_URL: &str = "https://arcanemonitor.com/dashboard#downloads";
 
 #[derive(Deserialize)]
 struct ErrorPayload {
@@ -180,6 +184,7 @@ pub async fn store_account(app: AppHandle) -> Result<Value, String> {
         "signedIn": !id.is_empty(),
         "id": id,
         "name": user.get("name").and_then(Value::as_str).unwrap_or(""),
+        "displayName": user.get("displayName").and_then(Value::as_str).unwrap_or(""),
         "email": user.get("email").and_then(Value::as_str).unwrap_or(""),
         "role": user.get("role").and_then(Value::as_str).unwrap_or("client"),
         "plans": user.get("plans").cloned().unwrap_or_else(|| json!({})),
@@ -321,6 +326,224 @@ pub async fn store_delete(app: AppHandle, kind: String, id: String) -> Result<()
         return Err(error_message(response).await);
     }
     Ok(())
+}
+
+#[allow(dead_code)]
+struct DesktopPackage {
+    mac_apps: &'static [&'static str],
+    windows_dirs: &'static [&'static str],
+    windows_exes: &'static [&'static str],
+    linux_bins: &'static [&'static str],
+}
+
+fn desktop_package(id: &str) -> Option<DesktopPackage> {
+    match id {
+        "monitor" => Some(DesktopPackage {
+            mac_apps: &["ArcaneMonitor", "Arcane Monitor"],
+            windows_dirs: &["ArcaneMonitor", "Arcane Monitor"],
+            windows_exes: &["ArcaneMonitor.exe"],
+            linux_bins: &["arcane-monitor"],
+        }),
+        "glass" => Some(DesktopPackage {
+            mac_apps: &["Arcane Glass"],
+            windows_dirs: &["Arcane Glass"],
+            windows_exes: &["arcane_glass_backend.exe", "arcane-glass.exe"],
+            linux_bins: &["arcane-glass", "arcane_glass_backend"],
+        }),
+        "guilds" => Some(DesktopPackage {
+            mac_apps: &["Arcane Guilds"],
+            windows_dirs: &["Arcane Guilds"],
+            windows_exes: &["arcane_guilds_backend.exe", "arcane-guilds.exe"],
+            linux_bins: &["arcane-guilds", "arcane_guilds_backend"],
+        }),
+        _ => None,
+    }
+}
+
+fn package_running(app: &AppHandle, id: &str) -> bool {
+    let Some(hub) = app.try_state::<HubControl>() else {
+        return false;
+    };
+    match id {
+        "monitor" => hub.monitor_connected(),
+        "glass" => hub.glass_connected(),
+        "guilds" => hub.guilds_connected(),
+        "bridge" => true,
+        _ => false,
+    }
+}
+
+fn package_on_disk(package: &DesktopPackage) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_app_path(package.mac_apps).is_some()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows_exe_path(package.windows_dirs, package.windows_exes).is_some()
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        linux_bin_path(package.linux_bins).is_some()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_app_path(names: &[&str]) -> Option<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Ok(home) = std::env::var("HOME") {
+        roots.push(PathBuf::from(home).join("Applications"));
+    }
+    for root in roots {
+        for name in names {
+            let app = root.join(format!("{name}.app"));
+            if app.is_dir() {
+                return Some(app);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn windows_exe_path(dirs: &[&str], exes: &[&str]) -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let base = PathBuf::from(local);
+    for dir in dirs {
+        for exe in exes {
+            let direct = base.join(dir).join(exe);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            let programs = base.join("Programs").join(dir).join(exe);
+            if programs.is_file() {
+                return Some(programs);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+fn linux_bin_path(bins: &[&str]) -> Option<PathBuf> {
+    for bin in bins {
+        let system = PathBuf::from("/usr/bin").join(bin);
+        if system.is_file() {
+            return Some(system);
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let local = PathBuf::from(home).join(".local/bin").join(bin);
+            if local.is_file() {
+                return Some(local);
+            }
+        }
+    }
+    None
+}
+
+fn launch_package(package: &DesktopPackage) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(app) = macos_app_path(package.mac_apps) {
+            return Command::new("open")
+                .arg(&app)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("Could not open the app: {error}"));
+        }
+        let name = package.mac_apps.first().copied().unwrap_or("Arcane");
+        return Command::new("open")
+            .args(["-a", name])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the app: {error}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let exe = windows_exe_path(package.windows_dirs, package.windows_exes)
+            .ok_or_else(|| "App is not installed".to_string())?;
+        return Command::new(exe)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the app: {error}"));
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let bin = linux_bin_path(package.linux_bins)
+            .ok_or_else(|| "App is not installed".to_string())?;
+        Command::new(bin)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the app: {error}"))
+    }
+}
+
+fn package_state(app: &AppHandle, id: &str, on_disk: bool) -> Value {
+    let running = id == "bridge" || package_running(app, id);
+    json!({
+        "installed": id == "bridge" || on_disk || running,
+        "running": running,
+    })
+}
+
+pub fn emit_store_apps(app: &AppHandle, apps: &crate::bridge_admin::BridgeAppsStatus) {
+    if app.get_webview_window(STORE_LABEL).is_none() {
+        return;
+    }
+    let _ = app.emit_to(STORE_LABEL, "store-monitor", apps.monitor);
+    let _ = app.emit_to(
+        STORE_LABEL,
+        "store-apps",
+        json!({
+            "monitor": apps.monitor,
+            "glass": apps.glass,
+            "guilds": apps.guilds,
+            "bridge": true,
+        }),
+    );
+}
+
+#[tauri::command]
+pub fn store_packages(app: AppHandle) -> Value {
+    let on_disk = |id: &str| desktop_package(id).is_some_and(|package| package_on_disk(&package));
+    json!({
+        "monitor": package_state(&app, "monitor", on_disk("monitor")),
+        "glass": package_state(&app, "glass", on_disk("glass")),
+        "guilds": package_state(&app, "guilds", on_disk("guilds")),
+        "bridge": package_state(&app, "bridge", true),
+    })
+}
+
+#[tauri::command]
+pub fn store_package_open(app: AppHandle, id: String) -> Result<String, String> {
+    let id = id.trim();
+    if id == "bridge" {
+        return Ok("running".to_string());
+    }
+    let Some(package) = desktop_package(id) else {
+        return Err("Unknown package".to_string());
+    };
+    if package_on_disk(&package) {
+        launch_package(&package)?;
+        return Ok("launched".to_string());
+    }
+    if package_running(&app, id) {
+        return Ok("running".to_string());
+    }
+    open_external_url(DOWNLOADS_URL)?;
+    Ok("download".to_string())
 }
 
 #[tauri::command]

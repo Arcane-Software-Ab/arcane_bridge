@@ -218,6 +218,19 @@ impl HubContext {
         self.fanout("glass.market.update", payload, &subs);
     }
 
+    pub fn broadcast_glass_resonance(&self) {
+        let subs = self.subscriber_ids(|r| r.glass_resonance_subscribers());
+        if subs.is_empty() {
+            return;
+        }
+        let payload = self
+            .state
+            .lock()
+            .map(|s| s.glass_resonance_payload())
+            .unwrap_or(Value::Null);
+        self.fanout("glass.resonance.update", payload, &subs);
+    }
+
     pub fn broadcast_market_temp(&self) {
         let subs = self.subscriber_ids(|r| r.market_temp_subscribers());
         if subs.is_empty() {
@@ -1061,6 +1074,51 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                 }),
             );
         }
+        "glass.resonance.publish" => {
+            if payload.get("type").and_then(Value::as_str) == Some("market_resonance")
+                || payload.get("heat").and_then(Value::as_f64).is_some()
+            {
+                if let Ok(mut state) = ctx.state.lock() {
+                    state.set_glass_resonance(payload.clone());
+                }
+                ctx.broadcast_glass_resonance();
+            }
+        }
+        "glass.resonance.subscribe" => {
+            if let Ok(mut reg) = ctx.registry.lock() {
+                reg.glass_resonance_subscribers_mut().insert(conn);
+            }
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.glass_resonance_payload())
+                .unwrap_or(Value::Null);
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "glass.resonance.snapshot",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
+        "glass.resonance.request" => {
+            let snapshot = ctx
+                .state
+                .lock()
+                .map(|s| s.glass_resonance_payload())
+                .unwrap_or(Value::Null);
+            ctx.write(
+                conn,
+                &json!({
+                    "schema": 1,
+                    "type": "glass.resonance.response",
+                    "id": id_ref,
+                    "payload": snapshot
+                }),
+            );
+        }
         "marketTemp.publish" => {
             if let Some(temp) = crate::menu_bar::normalize_market_temp(
                 payload
@@ -1280,6 +1338,7 @@ const MONITOR_PUBLISH_TYPES: &[&str] = &[
     "store.open",
     "store.state",
     "store.refresh",
+    "glass.resonance.subscribe",
 ];
 
 pub fn is_forward_to_monitor(msg_type: &str) -> bool {
@@ -1412,6 +1471,11 @@ mod tests {
         send(
             &ctx,
             1,
+            r#"{"schema":1,"type":"glass.resonance.publish","id":"glass","payload":{"type":"market_resonance","heat":12.4,"universeSize":99}}"#,
+        );
+        send(
+            &ctx,
+            1,
             r#"{"schema":1,"type":"marketTemp.publish","id":"monitor","payload":{"marketTemp":"HOT"}}"#,
         );
         send(
@@ -1423,6 +1487,7 @@ mod tests {
         send(&ctx, 2, r#"{"schema":1,"type":"glass.stories.subscribe","id":"my-app","payload":{}}"#);
         send(&ctx, 2, r#"{"schema":1,"type":"infobar.request","id":"my-app","payload":{}}"#);
         send(&ctx, 2, r#"{"schema":1,"type":"glass.market.subscribe","id":"my-app","payload":{}}"#);
+        send(&ctx, 2, r#"{"schema":1,"type":"glass.resonance.subscribe","id":"my-app","payload":{}}"#);
         send(&ctx, 2, r#"{"schema":1,"type":"marketTemp.subscribe","id":"my-app","payload":{}}"#);
         send(&ctx, 2, r#"{"schema":1,"type":"marketSession.request","id":"my-app","payload":{}}"#);
 
@@ -1439,6 +1504,8 @@ mod tests {
         assert!(joined.contains("Desk note"));
         assert!(joined.contains("glass.market.snapshot"));
         assert!(joined.contains("\"relative\":-0.8") || joined.contains("\"relative\": -0.8"));
+        assert!(joined.contains("glass.resonance.snapshot"));
+        assert!(joined.contains("\"heat\":12.4") || joined.contains("\"heat\": 12.4"));
         assert!(joined.contains("marketTemp.snapshot"));
         assert!(joined.contains("\"hot\""));
         assert!(joined.contains("marketSession.response"));
@@ -1506,5 +1573,38 @@ mod tests {
         assert!(once.contains("\"n\":3"));
         let bad = for_conn(4);
         assert!(bad.contains("invalid_channel"));
+    }
+
+    #[test]
+    fn monitor_publisher_can_subscribe_to_glass_resonance() {
+        let lines = Arc::new(StdMutex::new(Vec::new()));
+        let ctx = test_ctx(lines.clone());
+        handle_monitor_publisher_line(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"monitor.register","id":"monitor-publisher","payload":{}}"#,
+        );
+        handle_message(
+            &ctx,
+            2,
+            &serde_json::from_str(
+                r#"{"schema":1,"type":"glass.resonance.publish","id":"glass","payload":{"type":"market_resonance","heat":12.4,"universeSize":99}}"#,
+            )
+            .expect("json"),
+        );
+        handle_monitor_publisher_line(
+            &ctx,
+            1,
+            r#"{"schema":1,"type":"glass.resonance.subscribe","id":"monitor-resonance","payload":{}}"#,
+        );
+        let written = lines.lock().expect("lines");
+        let joined = written
+            .iter()
+            .filter(|(id, _)| *id == 1)
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("glass.resonance.snapshot"));
+        assert!(joined.contains("\"heat\":12.4") || joined.contains("\"heat\": 12.4"));
     }
 }

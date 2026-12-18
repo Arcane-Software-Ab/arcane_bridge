@@ -57,6 +57,7 @@ Send `type: "<name>.subscribe"` to stay on the feed. Bridge answers with a snaps
 | `glass.stories.subscribe` | `glass.stories.snapshot` | `glass.stories.update` | Glass headlines. See below |
 | `infobar.subscribe` | `infobar.snapshot` | `infobar.update` | Infobar posts. See below |
 | `glass.market.subscribe` | `glass.market.snapshot` | `glass.market.update` | `spy`, `iwm`, `relative`. `null` until Glass publishes |
+| `glass.resonance.subscribe` | `glass.resonance.snapshot` | `glass.resonance.update` | Latest Market Resonance snapshot. `null` until Glass publishes |
 | `marketTemp.subscribe` | `marketTemp.snapshot` | `marketTemp.update` | `marketTemp`: `hot`, `warm`, `cool`, `cold`, or `normal`. `null` until Monitor publishes |
 | `marketSession.subscribe` | `marketSession.snapshot` | `marketSession.update` | `label`: `MARKET CLOSED`, `OVERNIGHT`, `PRE MARKET`, `OPEN MARKET`, or `POST MARKET`. `null` until Monitor publishes |
 
@@ -74,6 +75,7 @@ One-shot reads use the same payloads:
 | `glass.stories.request` | `glass.stories.response` |
 | `infobar.request` | `infobar.response` |
 | `glass.market.request` | `glass.market.response` |
+| `glass.resonance.request` | `glass.resonance.response` |
 | `marketTemp.request` | `marketTemp.response` |
 | `marketSession.request` | `marketSession.response` |
 

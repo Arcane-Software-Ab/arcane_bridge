@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Sign in — Arcane Bridge</title>
+    <link rel="stylesheet" href="./fonts.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        color: #edf3f7;
+        background: #080c10;
+        font-family: "Montserrat", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 50% -10%, #1c2933, #080c10 46%); }
+      button, input { font: inherit; }
+      button { width: 100%; border: 0; border-radius: 8px; padding: 10px 16px; color: #071015; background: #d7b45d; cursor: pointer; font-weight: 700; }
+      button:disabled { opacity: 0.5; cursor: wait; }
+      .auth-shell { min-height: 100vh; display: grid; place-items: center; padding: 32px; }
+      .auth-card { width: min(390px, 100%); padding: 36px; border: 1px solid #27343d; border-radius: 16px; background: rgba(14, 20, 25, 0.94); }
+      .eyebrow { margin: 0; color: #d7b45d; font-size: 11px; font-weight: 800; letter-spacing: 0.18em; }
+      h1 { margin: 6px 0 10px; font-size: 30px; }
+      .muted { margin: 0; color: #8d9aa3; }
+      label { display: grid; gap: 7px; margin-top: 18px; color: #b8c3ca; font-size: 13px; }
+      input[type="email"], input[type="password"] { width: 100%; padding: 11px 12px; color: #edf3f7; background: #080c10; border: 1px solid #2a3740; border-radius: 7px; outline: none; }
+      input:focus { border-color: #d7b45d; }
+      .check { display: flex; align-items: center; gap: 8px; }
+      .error { min-height: 20px; color: #ef7c78; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <section class="auth-shell">
+      <form class="auth-card" id="login-form">
+        <p class="eyebrow">ARCANE SOFTWARE</p>
+        <h1>Welcome to Bridge</h1>
+        <p class="muted">Sign in with your Arcane account.</p>
+        <label>Email<input name="email" type="email" autocomplete="email" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <label class="check"><input name="remember" type="checkbox" checked /> Remember me</label>
+        <p class="error" id="login-error"></p>
+        <button type="submit">Sign in</button>
+      </form>
+    </section>
+    <script>
+      const form = document.querySelector("#login-form");
+      const error = document.querySelector("#login-error");
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const data = new FormData(form);
+        const submit = form.querySelector("button[type=submit]");
+        submit.disabled = true;
+        error.textContent = "";
+        window.__TAURI__.core
+          .invoke("auth_login", {
+            email: String(data.get("email") || ""),
+            password: String(data.get("password") || ""),
+            rememberMe: data.has("remember"),
+          })
+          .catch((reason) => {
+            error.textContent = String(reason);
+            submit.disabled = false;
+          });
+      });
+    </script>
+  </body>
+</html>

@@ -39,6 +39,7 @@ pub struct HubState {
     glass_stories: Value,
     infobar_posts: Value,
     glass_market: Option<(f64, f64, f64)>,
+    glass_resonance: Option<Value>,
     market_temp: Option<String>,
     market_session: Option<String>,
     shares: HashMap<String, SharedFeed>,
@@ -63,6 +64,7 @@ impl Default for HubState {
             glass_stories: json!([]),
             infobar_posts: json!([]),
             glass_market: None,
+            glass_resonance: None,
             market_temp: None,
             market_session: None,
             shares: HashMap::new(),
@@ -279,6 +281,14 @@ impl HubState {
         }
     }
 
+    pub fn set_glass_resonance(&mut self, snapshot: Value) {
+        self.glass_resonance = Some(snapshot);
+    }
+
+    pub fn glass_resonance_payload(&self) -> Value {
+        self.glass_resonance.clone().unwrap_or(Value::Null)
+    }
+
     pub fn set_market_temp(&mut self, temp: String) {
         self.market_temp = Some(temp);
     }
@@ -374,6 +384,7 @@ mod tests {
         assert_eq!(state.glass_stories_payload()["stories"].as_array().map(|rows| rows.len()), Some(0));
         assert_eq!(state.infobar_payload()["posts"].as_array().map(|rows| rows.len()), Some(0));
         assert!(state.glass_market_payload()["spy"].is_null());
+        assert!(state.glass_resonance_payload().is_null());
         assert!(state.market_temp_payload()["marketTemp"].is_null());
         assert!(state.market_session_payload()["label"].is_null());
     }

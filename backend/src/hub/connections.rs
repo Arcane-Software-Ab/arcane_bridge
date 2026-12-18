@@ -71,6 +71,7 @@ pub struct ConnectionRegistry {
     glass_stories_subscribers: HashSet<ConnId>,
     infobar_subscribers: HashSet<ConnId>,
     glass_market_subscribers: HashSet<ConnId>,
+    glass_resonance_subscribers: HashSet<ConnId>,
     market_temp_subscribers: HashSet<ConnId>,
     market_session_subscribers: HashSet<ConnId>,
     admin_subscribers: HashSet<ConnId>,
@@ -91,6 +92,7 @@ impl ConnectionRegistry {
             glass_stories_subscribers: HashSet::new(),
             infobar_subscribers: HashSet::new(),
             glass_market_subscribers: HashSet::new(),
+            glass_resonance_subscribers: HashSet::new(),
             market_temp_subscribers: HashSet::new(),
             market_session_subscribers: HashSet::new(),
             admin_subscribers: HashSet::new(),
@@ -121,6 +123,7 @@ impl ConnectionRegistry {
         self.glass_stories_subscribers.remove(&id);
         self.infobar_subscribers.remove(&id);
         self.glass_market_subscribers.remove(&id);
+        self.glass_resonance_subscribers.remove(&id);
         self.market_temp_subscribers.remove(&id);
         self.market_session_subscribers.remove(&id);
         self.admin_subscribers.remove(&id);
@@ -194,6 +197,10 @@ impl ConnectionRegistry {
         &self.glass_market_subscribers
     }
 
+    pub fn glass_resonance_subscribers(&self) -> &HashSet<ConnId> {
+        &self.glass_resonance_subscribers
+    }
+
     pub fn market_temp_subscribers(&self) -> &HashSet<ConnId> {
         &self.market_temp_subscribers
     }
@@ -240,6 +247,10 @@ impl ConnectionRegistry {
 
     pub fn glass_market_subscribers_mut(&mut self) -> &mut HashSet<ConnId> {
         &mut self.glass_market_subscribers
+    }
+
+    pub fn glass_resonance_subscribers_mut(&mut self) -> &mut HashSet<ConnId> {
+        &mut self.glass_resonance_subscribers
     }
 
     pub fn market_temp_subscribers_mut(&mut self) -> &mut HashSet<ConnId> {

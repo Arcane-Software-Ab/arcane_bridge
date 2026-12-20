@@ -5,14 +5,23 @@
     <title>Arcane Bridge</title>
     <link rel="stylesheet" href="./fonts.css" />
     <style>
+      :root {
+        color-scheme: dark;
+        --ae-bg: #13161b;
+        --ae-panel: #1b1e25;
+        --ae-border: #323842;
+        --ae-text: #e7e8ed;
+        --ae-muted: #9299a5;
+        --ae-bridge: #85b8e6;
+      }
       html,
       body {
         margin: 0;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #0d0f12;
-        color: #ccc;
+        background: var(--ae-bg);
+        color: var(--ae-text);
         font: 500 11px/1 "Montserrat", sans-serif;
         font-variant-numeric: tabular-nums;
         user-select: none;
@@ -49,8 +58,9 @@
         right: 0;
         bottom: 0;
         height: 1px;
-        background: #2a3140;
+        background: var(--ae-border);
         pointer-events: none;
+        z-index: 6;
       }
 
       body[data-edge="bottom"] #edge-line {
@@ -77,13 +87,14 @@
       }
 
       #infobar {
-        flex: 1;
-        min-width: 0;
-        height: 100%;
+        position: absolute;
+        inset: 0;
+        z-index: 5;
         display: flex;
         align-items: center;
         padding: 0 14px;
         overflow: hidden;
+        background: var(--ae-bg);
       }
 
       #infobar.open {
@@ -101,7 +112,7 @@
         gap: 6px;
         overflow: hidden;
         white-space: nowrap;
-        color: #c5ccd6;
+        color: var(--ae-text);
         font-weight: 600;
       }
 
@@ -114,7 +125,7 @@
 
       .infobar-section {
         flex: none;
-        color: #8f9aad;
+        color: var(--ae-muted);
         font-weight: 500;
       }
 
@@ -135,14 +146,14 @@
         gap: 4px;
         padding: 1px 6px;
         border-radius: 6px;
-        background: #141a24;
-        border: 1px solid #283141;
+        background: var(--ae-panel);
+        border: 1px solid var(--ae-border);
         font-size: 11px;
         font-weight: 500;
       }
 
       .infobar-chip small {
-        color: #7f8a9c;
+        color: var(--ae-muted);
         font-size: 9px;
         letter-spacing: 0.4px;
         text-transform: uppercase;
@@ -256,6 +267,16 @@
         color: #d5a94d;
       }
 
+      .quote-name.market-heat,
+      #resonance-quote [data-leg='heat'] {
+        color: #b99ae9;
+      }
+
+      .quote-name.leader-heat,
+      #resonance-quote [data-leg='leader'] {
+        color: #e0bb78;
+      }
+
       .quote-delta {
         font-weight: 700;
       }
@@ -298,6 +319,12 @@
       </div>
       <div class="section quote" data-section="relative" id="relative-quote" hidden>
         <span class="quote-delta" data-leg="relative">—</span>
+      </div>
+      <div class="section quote" data-section="resonance" id="resonance-quote" hidden>
+        <span class="quote-name market-heat">Market</span>
+        <span class="quote-delta" data-leg="heat">—</span>
+        <span class="quote-name leader-heat">Leader</span>
+        <span class="quote-delta" data-leg="leader">—</span>
       </div>
     </div>
     <script>
@@ -347,7 +374,7 @@
       }
       window.setMarketTemp = setMarketTemp;
 
-      const SECTION_ORDER = ["session", "clock", "market", "relative"];
+      const SECTION_ORDER = ["session", "clock", "market", "relative", "resonance"];
 
       function formatDelta(value) {
         if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -378,6 +405,22 @@
       }
       window.setGlassQuotes = setGlassQuotes;
 
+      function formatHeat(value) {
+        if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+        return String(Math.round(value));
+      }
+
+      function setGlassResonance(state) {
+        const resonance = document.getElementById("resonance-quote");
+        if (resonance) resonance.hidden = !state.on;
+        const heat = document.querySelector("#resonance-quote [data-leg='heat']");
+        const leader = document.querySelector("#resonance-quote [data-leg='leader']");
+        if (heat) heat.textContent = formatHeat(state.heat);
+        if (leader) leader.textContent = formatHeat(state.leaderHeat);
+        if (window.reportMenuBarRects) window.reportMenuBarRects();
+      }
+      window.setGlassResonance = setGlassResonance;
+
       const seenStories = new Set();
       const storyQueue = [];
       let storyTimer = null;
@@ -392,13 +435,20 @@
           const bar = document.getElementById("infobar");
           if (!story) {
             currentPost = null;
-            if (bar) bar.classList.remove("open");
+            if (bar) {
+              bar.classList.remove("open");
+              bar.hidden = true;
+            }
             item.replaceChildren();
             item.removeAttribute("data-impact");
+            if (window.reportMenuBarRects) window.reportMenuBarRects();
             return;
           }
           currentPost = story;
-          if (bar) bar.classList.add("open");
+          if (bar) {
+            bar.classList.add("open");
+            bar.hidden = document.body.dataset.infobar === "off";
+          }
           item.replaceChildren();
           item.dataset.impact = story.impact || "";
           const app = document.createElement("span");
@@ -454,6 +504,18 @@
         apply();
       }
 
+      let postDurationMs = 15000;
+
+      function setPostDuration(seconds) {
+        const value = Number(seconds);
+        postDurationMs = [5, 10, 15, 30].includes(value) ? value * 1000 : 15000;
+        if (storyPlaying && currentPost) {
+          if (storyTimer) window.clearTimeout(storyTimer);
+          storyTimer = window.setTimeout(playNextStory, postDurationMs);
+        }
+      }
+      window.setPostDuration = setPostDuration;
+
       function playNextStory() {
         storyTimer = null;
         const story = storyQueue.shift();
@@ -464,11 +526,20 @@
         }
         paintStory(story, true);
         playStoryAlert();
-        storyTimer = window.setTimeout(playNextStory, 15000);
+        storyTimer = window.setTimeout(playNextStory, postDurationMs);
+      }
+
+      function dismissCurrentPost() {
+        if (!currentPost) return;
+        if (storyTimer) {
+          window.clearTimeout(storyTimer);
+          storyTimer = null;
+        }
+        playNextStory();
       }
 
       function postKey(story) {
-        return `${story.app || ""}\0${story.section || ""}\0${story.text || ""}`;
+        return `${story.app || ""}\0${story.section || ""}\0${story.id || story.text || ""}`;
       }
 
       function copyPost(story, text) {
@@ -544,7 +615,7 @@
         const infobar = document.getElementById("infobar");
         if (brand) brand.hidden = document.body.dataset.label !== "on";
         if (clock) clock.hidden = document.body.dataset.clock !== "on";
-        if (infobar) infobar.hidden = document.body.dataset.infobar !== "on";
+        if (infobar) infobar.hidden = document.body.dataset.infobar === "off" || !infobar.classList.contains("open");
         if (window.reportMenuBarRects) window.reportMenuBarRects();
       }
       window.applyChrome = applyChrome;
@@ -581,14 +652,17 @@
       function reportRects() {
         const invoke = tauriInvoke();
         if (!invoke) return;
-        const rects = [...document.querySelectorAll("#sections [data-section]")]
-          .filter((el) => !el.hidden)
-          .map((el) => {
-            const rect = el.getBoundingClientRect();
-            return { x: rect.left, y: rect.top, width: rect.width, height: rect.height, cursor: "grab" };
-          });
         const bar = document.getElementById("infobar");
-        if (bar && !bar.hidden && bar.classList.contains("open")) {
+        const overlayOpen = bar && !bar.hidden && bar.classList.contains("open");
+        const rects = overlayOpen
+          ? []
+          : [...document.querySelectorAll("#sections [data-section]")]
+              .filter((el) => !el.hidden)
+              .map((el) => {
+                const rect = el.getBoundingClientRect();
+                return { x: rect.left, y: rect.top, width: rect.width, height: rect.height, cursor: "grab" };
+              });
+        if (overlayOpen) {
           const rect = bar.getBoundingClientRect();
           rects.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, cursor: "pointer" });
         }
@@ -624,6 +698,11 @@
 
       document.addEventListener("contextmenu", (event) => {
         event.preventDefault();
+        const bar = document.getElementById("infobar");
+        if (bar && !bar.hidden && bar.classList.contains("open") && currentPost) {
+          dismissCurrentPost();
+          return;
+        }
         const invoke = tauriInvoke();
         if (!invoke) return;
         invoke("menu_bar_show_context_menu", { x: event.clientX, y: event.clientY }).catch(console.error);
@@ -675,6 +754,11 @@
         iwm: queryNumber("iwmChange"),
         relative: queryNumber("relativeChange"),
       });
+      setGlassResonance({
+        on: params.get("resonance") === "on",
+        heat: queryNumber("heat"),
+        leaderHeat: queryNumber("leaderHeat"),
+      });
       document.body.dataset.edge = params.get("edge") === "bottom" ? "bottom" : "top";
       document.body.dataset.session = params.get("session") === "on" ? "on" : "off";
       document.body.dataset.monitor = params.get("monitor") === "on" ? "on" : "off";
@@ -682,6 +766,7 @@
       document.body.dataset.clock = params.get("clock") === "off" ? "off" : "on";
       document.body.dataset.infobar = params.get("infobar") === "off" ? "off" : "on";
       document.body.dataset.alert = params.get("alert") === "off" ? "off" : "on";
+      setPostDuration(params.get("postDuration") || 15);
       setMarketTemp(params.get("temp") || "normal");
       applyChrome();
       setSessionLabel(params.get("sessionLabel") || "");

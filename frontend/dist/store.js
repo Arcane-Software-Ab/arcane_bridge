@@ -717,17 +717,32 @@ function createTemplateCard(item) {
         return card;
 }
 
+function defaultRowSizes(count) {
+    const total = Number(count) || 0;
+    if (total <= 0) return [];
+    if (total <= 3) return [total];
+    if (total <= 7) return [total - 3, 3];
+    if (total % 4 === 0) return Array.from({ length: total / 4 }, () => 4);
+    return [total % 4, ...Array.from({ length: Math.floor(total / 4) }, () => 4)];
+}
+
 function renderTemplateGroup(container, items, emptyText, featured) {
     if (!container) return;
     container.innerHTML = "";
-    if (featured) {
-        const row = document.createElement("div");
-        row.className = "arcane-store-featured-row";
-        row.appendChild(createTemplateCard(featured));
-        container.appendChild(row);
+    const featuredItems = Array.isArray(featured) ? featured.filter(Boolean) : featured ? [featured] : [];
+    if (featuredItems.length) {
+        let offset = 0;
+        defaultRowSizes(featuredItems.length).forEach((size) => {
+            const row = document.createElement("div");
+            row.className = "arcane-store-featured-row";
+            row.dataset.cols = String(size);
+            featuredItems.slice(offset, offset + size).forEach((item) => row.appendChild(createTemplateCard(item)));
+            container.appendChild(row);
+            offset += size;
+        });
     }
     if (!items.length) {
-        if (featured) return;
+        if (featuredItems.length) return;
         const empty = document.createElement("p");
         empty.className = "arcane-store-empty";
         empty.textContent = emptyText;
@@ -739,8 +754,9 @@ function renderTemplateGroup(container, items, emptyText, featured) {
 
 function renderTemplateCatalog() {
     const official = templateCatalog.official || [];
-    const featured = official.find((item) => item.default) || null;
-    const rest = featured ? official.filter((item) => item.id !== featured.id) : official;
+    const featured = official.filter((item) => item.default);
+    const featuredIds = new Set(featured.map((item) => String(item.id || "")));
+    const rest = featured.length ? official.filter((item) => !featuredIds.has(String(item.id || ""))) : official;
     renderTemplateGroup(document.getElementById("arcane-store-template-official"), rest, "No official templates", featured);
     renderTemplateGroup(document.getElementById("arcane-store-template-user"), templateCatalog.user || [], "No user templates yet");
 }

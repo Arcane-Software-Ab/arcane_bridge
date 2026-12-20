@@ -29,6 +29,7 @@ const FORWARD_TO_MONITOR = new Set([
     "watchlist.remove",
     "activeHero.toggle",
     "activeHero.setEnabled",
+    "manualFocus.set",
 ]);
 
 /** Inbound from Monitor publisher socket (after monitor.register). */

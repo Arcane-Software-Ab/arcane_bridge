@@ -61,11 +61,15 @@ pub struct MenuBarSettings {
     #[serde(default = "default_enabled")]
     pub show_relative: bool,
     #[serde(default = "default_enabled")]
+    pub show_resonance: bool,
+    #[serde(default = "default_enabled")]
     pub show_label: bool,
     #[serde(default = "default_enabled")]
     pub show_clock: bool,
     #[serde(default = "default_enabled")]
     pub show_infobar: bool,
+    #[serde(default = "default_post_duration")]
+    pub post_duration_secs: u64,
     #[serde(default = "default_enabled")]
     pub alert: bool,
     /// Stay above other windows. Off until the tray item is checked.
@@ -80,14 +84,28 @@ fn default_enabled() -> bool {
     true
 }
 
+fn default_post_duration() -> u64 {
+    15
+}
+
+const POST_DURATIONS: &[u64] = &[5, 10, 15, 30];
+
+pub fn normalize_post_duration(secs: u64) -> u64 {
+    if POST_DURATIONS.contains(&secs) {
+        secs
+    } else {
+        default_post_duration()
+    }
+}
+
 fn default_section_order() -> Vec<String> {
-    ["session", "clock", "market", "relative"]
+    ["session", "clock", "market", "relative", "resonance"]
         .into_iter()
         .map(str::to_string)
         .collect()
 }
 
-const MOVABLE_SECTIONS: &[&str] = &["session", "clock", "market", "relative"];
+const MOVABLE_SECTIONS: &[&str] = &["session", "clock", "market", "relative", "resonance"];
 
 /// Keep known sections, drop duplicates and unknown ids, then fill any that were missing.
 pub fn normalize_section_order(order: &[String]) -> Vec<String> {
@@ -114,9 +132,11 @@ impl Default for MenuBarSettings {
             show_session: true,
             show_market: true,
             show_relative: true,
+            show_resonance: true,
             show_label: true,
             show_clock: true,
             show_infobar: true,
+            post_duration_secs: default_post_duration(),
             alert: true,
             always_on_top: false,
             section_order: default_section_order(),
@@ -132,6 +152,8 @@ pub struct MenuBarState {
     session_label: Mutex<String>,
     /// Latest SPY, IWM, and IWM−SPY percent changes from Glass.
     quotes: Mutex<(Option<f64>, Option<f64>, Option<f64>)>,
+    /// Latest Market heat and Leader heat from Glass resonance.
+    resonance: Mutex<(Option<f64>, Option<f64>)>,
     /// Latest Glass briefing stories for the infobar.
     stories: Mutex<Vec<GlassStory>>,
 }
@@ -158,6 +180,7 @@ pub struct GlassStory {
     pub impact: String,
     pub chips: Vec<InfobarChip>,
     pub charts: Vec<InfobarChart>,
+    pub id: String,
 }
 
 pub fn stories_from_glass_payload(payload: &serde_json::Value) -> Vec<GlassStory> {
@@ -174,14 +197,16 @@ pub fn stories_from_glass_payload(payload: &serde_json::Value) -> Vec<GlassStory
         if headline.is_empty() {
             continue;
         }
+        let id = clip_chars(&text_field(row, "id"), 80);
         stories.push(GlassStory {
             app: "glass".to_string(),
             label: label.clone(),
             section: section.clone(),
-            headline,
+            headline: headline.clone(),
             impact: clip_chars(&text_field(row, "impact"), 40),
             chips: row.get("chips").map(|value| chips_from(Some(value))).unwrap_or_else(|| chips.clone()),
             charts: row.get("charts").map(|value| charts_from(Some(value))).unwrap_or_else(|| charts.clone()),
+            id: if id.is_empty() { headline } else { id },
         });
     }
     stories
@@ -202,14 +227,16 @@ pub fn posts_from_infobar_payload(payload: &serde_json::Value) -> Vec<GlassStory
         if headline.is_empty() {
             continue;
         }
+        let id = clip_chars(&text_field(row, "id"), 80);
         posts.push(GlassStory {
             label: display_label(text_field(row, "label"), &app),
             section: section_name(text_field(row, "section"), ""),
             app,
-            headline,
+            headline: headline.clone(),
             impact: clip_chars(&text_field(row, "impact"), 40),
             chips: chips_from(row.get("chips")),
             charts: charts_from(row.get("charts")),
+            id: if id.is_empty() { headline } else { id },
         });
     }
     posts
@@ -290,6 +317,7 @@ impl MenuBarState {
             market_temp: Mutex::new("normal".to_string()),
             session_label: Mutex::new(String::new()),
             quotes: Mutex::new((None, None, None)),
+            resonance: Mutex::new((None, None)),
             stories: Mutex::new(Vec::new()),
         }
     }
@@ -327,6 +355,20 @@ pub fn session_shown(show_session: bool, monitor_connected: bool) -> bool {
 /// A Glass quote is shown only when the user left it on and Glass is connected.
 pub fn quote_shown(enabled: bool, glass_connected: bool) -> bool {
     enabled && glass_connected
+}
+
+/// Market heat is required. Leader heat falls back to 0 when Glass omits it.
+pub fn resonance_values(payload: &serde_json::Value) -> Option<(f64, f64)> {
+    let heat = payload.get("heat").and_then(serde_json::Value::as_f64)?;
+    if !heat.is_finite() {
+        return None;
+    }
+    let leader_heat = payload
+        .get("leaderHeat")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    Some((heat, leader_heat))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -389,13 +431,87 @@ pub fn work_area_without_bar(
     }
 }
 
-pub(crate) fn clear_menu_bar_from_work(
+/// True when the menu bar's center sits on this monitor.
+pub fn bar_center_on_monitor(
+    monitor_x: f64,
+    monitor_y: f64,
+    monitor_width: f64,
+    monitor_height: f64,
+    bar_x: f64,
+    bar_y: f64,
+    bar_width: f64,
+    bar_height: f64,
+) -> bool {
+    let center_x = bar_x + bar_width / 2.0;
+    let center_y = bar_y + bar_height / 2.0;
+    center_x >= monitor_x
+        && center_x < monitor_x + monitor_width
+        && center_y >= monitor_y
+        && center_y < monitor_y + monitor_height
+}
+
+/// Top or bottom from where the bar actually sits on that screen.
+pub fn edge_from_bar_on_monitor(monitor_height: f64, bar_top: f64, bar_height: f64) -> BarEdge {
+    let bar_center = bar_top + bar_height / 2.0;
+    if bar_center < monitor_height / 2.0 {
+        BarEdge::Top
+    } else {
+        BarEdge::Bottom
+    }
+}
+
+fn live_menu_bar_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    let window = app.get_webview_window(MENU_BAR_LABEL)?;
+    if window.is_visible().ok()? {
+        Some(window)
+    } else {
+        None
+    }
+}
+
+fn live_menu_bar_on_monitor(
     app: &AppHandle,
     monitor: &tauri::Monitor,
-    work_top: f64,
-    work_height: f64,
-) -> (f64, f64) {
-    let settings = current_settings(app);
+) -> Option<(BarEdge, f64, f64)> {
+    let window = live_menu_bar_window(app)?;
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    let scale = monitor.scale_factor().max(0.01);
+    let monitor_position = monitor.position();
+    let monitor_size = monitor.size();
+    let monitor_x = monitor_position.x as f64 / scale;
+    let monitor_y = monitor_position.y as f64 / scale;
+    let monitor_width = monitor_size.width as f64 / scale;
+    let monitor_height = monitor_size.height as f64 / scale;
+    let bar_x = position.x as f64 / scale;
+    let bar_y = position.y as f64 / scale;
+    let bar_width = size.width as f64 / scale;
+    let bar_height = size.height as f64 / scale;
+    if !bar_center_on_monitor(
+        monitor_x,
+        monitor_y,
+        monitor_width,
+        monitor_height,
+        bar_x,
+        bar_y,
+        bar_width,
+        bar_height,
+    ) {
+        return None;
+    }
+    let bar_top = bar_y - monitor_y;
+    Some((
+        edge_from_bar_on_monitor(monitor_height, bar_top, bar_height),
+        bar_top,
+        bar_height,
+    ))
+}
+
+fn planned_menu_bar_on_monitor(
+    app: &AppHandle,
+    monitor: &tauri::Monitor,
+    settings: &MenuBarSettings,
+) -> Option<(BarEdge, f64, f64)> {
     let monitors = app.available_monitors().unwrap_or_default();
     let keys: Vec<String> = monitors.iter().map(monitor_layout_key).collect();
     let chosen = chosen_screen_index(
@@ -403,7 +519,12 @@ pub(crate) fn clear_menu_bar_from_work(
         primary_index(app, &monitors),
         settings.screen_key.as_deref(),
     );
-    let on_this_screen = keys.get(chosen).is_some_and(|key| key == &monitor_layout_key(monitor));
+    let on_this_screen = keys
+        .get(chosen)
+        .is_some_and(|key| key == &monitor_layout_key(monitor));
+    if !on_this_screen {
+        return None;
+    }
     let pixels = monitor_pixels(monitor);
     let (top_inset, bottom_inset) =
         edge_insets(&pixels, monitor.name().as_deref().map(String::as_str));
@@ -416,14 +537,35 @@ pub(crate) fn clear_menu_bar_from_work(
         top_inset,
         bottom_inset,
     );
+    Some((settings.edge, bar.y, bar.height))
+}
+
+pub(crate) fn clear_menu_bar_from_work(
+    app: &AppHandle,
+    monitor: &tauri::Monitor,
+    work_top: f64,
+    work_height: f64,
+) -> (f64, f64) {
+    let settings = current_settings(app);
+    if !settings.enabled {
+        return (work_top, work_height);
+    }
+    let placed = if live_menu_bar_window(app).is_some() {
+        live_menu_bar_on_monitor(app, monitor)
+    } else {
+        planned_menu_bar_on_monitor(app, monitor, &settings)
+    };
+    let Some((edge, bar_top, bar_height)) = placed else {
+        return (work_top, work_height);
+    };
     work_area_without_bar(
-        settings.enabled,
-        on_this_screen,
-        settings.edge,
+        true,
+        true,
+        edge,
         work_top,
         work_height,
-        bar.y,
-        bar.height,
+        bar_top,
+        bar_height,
     )
 }
 
@@ -477,6 +619,7 @@ pub fn apply_menu_bar(app: &AppHandle) -> Result<(), String> {
     sync_session(app, &window, &settings);
     sync_chrome(&window, &settings);
     sync_quotes(app, &window, &settings);
+    sync_resonance(app, &window, &settings);
     sync_stories(app, &window, &settings);
     sync_edge_line(app, &window);
     apply_tray_only_shell(app);
@@ -509,6 +652,7 @@ pub fn set_glass_connected(app: &AppHandle, connected: bool) {
     let settings = current_settings(app);
     if let Some(window) = app.get_webview_window(MENU_BAR_LABEL) {
         sync_quotes(app, &window, &settings);
+        sync_resonance(app, &window, &settings);
         sync_stories(app, &window, &settings);
     }
 }
@@ -524,7 +668,11 @@ pub fn set_glass_stories(app: &AppHandle, stories: Vec<GlassStory>) {
     }
     let state = app.state::<MenuBarState>();
     let mut saved = state.stories.lock().unwrap_or_else(|poison| poison.into_inner());
-    saved.retain(|story| !stories.iter().any(|next| next.app == story.app));
+    saved.retain(|story| {
+        !stories
+            .iter()
+            .any(|next| next.app == story.app && next.section == story.section)
+    });
     saved.extend(stories);
     if saved.len() > 24 {
         let extra = saved.len() - 24;
@@ -551,6 +699,20 @@ pub fn set_glass_quotes(app: &AppHandle, spy: f64, iwm: f64, relative: f64) {
     }
 }
 
+pub fn set_glass_resonance(app: &AppHandle, heat: f64, leader_heat: f64) {
+    if !heat.is_finite() || !leader_heat.is_finite() {
+        return;
+    }
+    *app.state::<MenuBarState>()
+        .resonance
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = (Some(heat), Some(leader_heat));
+    let settings = current_settings(app);
+    if let Some(window) = app.get_webview_window(MENU_BAR_LABEL) {
+        sync_resonance(app, &window, &settings);
+    }
+}
+
 fn js_number(value: Option<f64>) -> String {
     match value {
         Some(value) if value.is_finite() => value.to_string(),
@@ -564,11 +726,12 @@ fn flag(on: bool) -> &'static str {
 
 fn sync_chrome(window: &tauri::WebviewWindow, settings: &MenuBarSettings) {
     let _ = window.eval(format!(
-        "document.body.dataset.label = '{}'; document.body.dataset.clock = '{}'; document.body.dataset.infobar = '{}'; document.body.dataset.alert = '{}'; if (window.applyChrome) window.applyChrome();",
+        "document.body.dataset.label = '{}'; document.body.dataset.clock = '{}'; document.body.dataset.infobar = '{}'; document.body.dataset.alert = '{}'; if (window.setPostDuration) window.setPostDuration({}); if (window.applyChrome) window.applyChrome();",
         flag(settings.show_label),
         flag(settings.show_clock),
         flag(settings.show_infobar),
-        flag(settings.alert)
+        flag(settings.alert),
+        normalize_post_duration(settings.post_duration_secs)
     ));
 }
 
@@ -591,7 +754,7 @@ fn sync_stories(app: &AppHandle, window: &tauri::WebviewWindow, settings: &MenuB
                 "section": story.section,
                 "text": story.headline,
                 "kind": if story.app == "glass" { "story" } else { "post" },
-                "id": story.headline,
+                "id": story.id,
                 "impact": story.impact,
                 "chips": story.chips,
                 "charts": story.charts,
@@ -622,6 +785,28 @@ fn sync_quotes(app: &AppHandle, window: &tauri::WebviewWindow, settings: &MenuBa
         js_number(spy),
         js_number(iwm),
         js_number(relative)
+    ));
+}
+
+fn resonance_pair(app: &AppHandle) -> (Option<f64>, Option<f64>) {
+    *app.state::<MenuBarState>()
+        .resonance
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn sync_resonance(app: &AppHandle, window: &tauri::WebviewWindow, settings: &MenuBarSettings) {
+    let connected = glass_connected(app);
+    let (heat, leader_heat) = resonance_pair(app);
+    let on = if quote_shown(settings.show_resonance, connected) {
+        "true"
+    } else {
+        "false"
+    };
+    let _ = window.eval(format!(
+        "if (window.setGlassResonance) window.setGlassResonance({{ on: {on}, heat: {}, leaderHeat: {} }});",
+        js_number(heat),
+        js_number(leader_heat)
     ));
 }
 
@@ -822,6 +1007,15 @@ pub fn tray_submenu(app: &AppHandle) -> Result<Submenu<tauri::Wry>, String> {
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let resonance_item = CheckMenuItem::with_id(
+        app,
+        "menu-bar:resonance",
+        "Resonance",
+        true,
+        settings.show_resonance,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
     let glass_menu = if glass_connected(app) {
         Some(
             Submenu::with_id_and_items(
@@ -829,7 +1023,7 @@ pub fn tray_submenu(app: &AppHandle) -> Result<Submenu<tauri::Wry>, String> {
                 "menu-bar:glass",
                 "Glass",
                 true,
-                &[&market_item, &relative_item],
+                &[&market_item, &relative_item, &resonance_item],
             )
             .map_err(|error| error.to_string())?,
         )
@@ -863,6 +1057,51 @@ pub fn tray_submenu(app: &AppHandle) -> Result<Submenu<tauri::Wry>, String> {
         None::<&str>,
     )
     .map_err(|error| error.to_string())?;
+    let duration = normalize_post_duration(settings.post_duration_secs);
+    let duration_5 = CheckMenuItem::with_id(
+        app,
+        "menu-bar:post-duration:5",
+        "5 seconds",
+        true,
+        duration == 5,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
+    let duration_10 = CheckMenuItem::with_id(
+        app,
+        "menu-bar:post-duration:10",
+        "10 seconds",
+        true,
+        duration == 10,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
+    let duration_15 = CheckMenuItem::with_id(
+        app,
+        "menu-bar:post-duration:15",
+        "15 seconds",
+        true,
+        duration == 15,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
+    let duration_30 = CheckMenuItem::with_id(
+        app,
+        "menu-bar:post-duration:30",
+        "30 seconds",
+        true,
+        duration == 30,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
+    let duration_menu = Submenu::with_id_and_items(
+        app,
+        "menu-bar:post-duration",
+        "Post duration",
+        true,
+        &[&duration_5, &duration_10, &duration_15, &duration_30],
+    )
+    .map_err(|error| error.to_string())?;
     let always_on_top_item = CheckMenuItem::with_id(
         app,
         "menu-bar:always-on-top",
@@ -886,6 +1125,7 @@ pub fn tray_submenu(app: &AppHandle) -> Result<Submenu<tauri::Wry>, String> {
     entries.push(&label_item);
     entries.push(&clock_item);
     entries.push(&infobar_item);
+    entries.push(&duration_menu);
     entries.push(&always_on_top_item);
     if let Some(item) = &monitor_menu {
         entries.push(item);
@@ -929,17 +1169,26 @@ fn create_menu_bar(app: &AppHandle, settings: &MenuBarSettings) -> Result<(), St
     } else {
         "off"
     };
+    let resonance_flag = if quote_shown(settings.show_resonance, glass_connected(app)) {
+        "on"
+    } else {
+        "off"
+    };
+    let (heat_value, leader_heat_value) = resonance_pair(app);
     let label = flag(settings.show_label);
     let clock = flag(settings.show_clock);
     let infobar = flag(settings.show_infobar);
     let alert = flag(settings.alert);
+    let post_duration = normalize_post_duration(settings.post_duration_secs);
     let url = format!(
-        "menubar.html?edge={}&session={session}&monitor={monitor}&temp={}&order={order}&market={market}&relative={relative_flag}&label={label}&clock={clock}&infobar={infobar}&alert={alert}&spyChange={}&iwmChange={}&relativeChange={}&sessionLabel={}",
+        "menubar.html?edge={}&session={session}&monitor={monitor}&temp={}&order={order}&market={market}&relative={relative_flag}&resonance={resonance_flag}&label={label}&clock={clock}&infobar={infobar}&alert={alert}&postDuration={post_duration}&spyChange={}&iwmChange={}&relativeChange={}&heat={}&leaderHeat={}&sessionLabel={}",
         settings.edge.as_str(),
         current_market_temp(app),
         js_number(spy_value),
         js_number(iwm_value),
         js_number(relative_value),
+        js_number(heat_value),
+        js_number(leader_heat_value),
         query_component(&current_session_label(app))
     );
     let window = WebviewWindowBuilder::new(app, MENU_BAR_LABEL, WebviewUrl::App(url.into()))
@@ -956,7 +1205,7 @@ fn create_menu_bar(app: &AppHandle, settings: &MenuBarSettings) -> Result<(), St
         .devtools(false)
         .visible(false)
         .visible_on_all_workspaces(true)
-        .background_color(tauri::window::Color(13, 15, 18, 255))
+        .background_color(tauri::window::Color(19, 22, 27, 255))
         .position(rect.x, rect.y)
         .inner_size(rect.width, rect.height)
         .build()
@@ -969,6 +1218,7 @@ fn create_menu_bar(app: &AppHandle, settings: &MenuBarSettings) -> Result<(), St
     sync_session(app, &window, settings);
     sync_chrome(&window, settings);
     sync_quotes(app, &window, settings);
+    sync_resonance(app, &window, settings);
     sync_stories(app, &window, settings);
     sync_edge_line(app, &window);
     apply_tray_only_shell(app);
@@ -1090,6 +1340,10 @@ fn update_settings(settings: &mut MenuBarSettings, id: &str) -> bool {
         settings.show_relative = !settings.show_relative;
         return true;
     }
+    if id == "menu-bar:resonance" {
+        settings.show_resonance = !settings.show_resonance;
+        return true;
+    }
     if id == "menu-bar:label" {
         settings.show_label = !settings.show_label;
         return true;
@@ -1101,6 +1355,12 @@ fn update_settings(settings: &mut MenuBarSettings, id: &str) -> bool {
     if id == "menu-bar:infobar" {
         settings.show_infobar = !settings.show_infobar;
         return true;
+    }
+    if let Some(raw) = id.strip_prefix("menu-bar:post-duration:") {
+        if let Ok(secs) = raw.parse::<u64>() {
+            settings.post_duration_secs = normalize_post_duration(secs);
+            return true;
+        }
     }
     if id == "menu-bar:alert" {
         settings.alert = !settings.alert;
@@ -1196,6 +1456,7 @@ fn read_settings(app: &AppHandle) -> MenuBarSettings {
         MenuBarSettings::default()
     });
     settings.section_order = normalize_section_order(&settings.section_order);
+    settings.post_duration_secs = normalize_post_duration(settings.post_duration_secs);
     settings
 }
 
@@ -1404,6 +1665,9 @@ mod tests {
         assert!(settings.show_relative);
         assert!(update_settings(&mut settings, "menu-bar:relative"));
         assert!(!settings.show_relative);
+        assert!(settings.show_resonance);
+        assert!(update_settings(&mut settings, "menu-bar:resonance"));
+        assert!(!settings.show_resonance);
         assert!(settings.show_label);
         assert!(update_settings(&mut settings, "menu-bar:label"));
         assert!(!settings.show_label);
@@ -1413,6 +1677,9 @@ mod tests {
         assert!(settings.show_infobar);
         assert!(update_settings(&mut settings, "menu-bar:infobar"));
         assert!(!settings.show_infobar);
+        assert_eq!(settings.post_duration_secs, 15);
+        assert!(update_settings(&mut settings, "menu-bar:post-duration:30"));
+        assert_eq!(settings.post_duration_secs, 30);
         assert!(settings.alert);
         assert!(update_settings(&mut settings, "menu-bar:alert"));
         assert!(!settings.alert);
@@ -1452,6 +1719,22 @@ mod tests {
         assert_eq!(posts[0].charts[0].symbol, "QQQ");
         assert_eq!(posts[1].chips[0].name, "Energy");
         assert_eq!(posts[1].charts[0].symbol, "USO");
+        assert_eq!(posts[0].id, "Fed day");
+    }
+
+    #[test]
+    fn resonance_posts_keep_their_own_id() {
+        let posts = stories_from_glass_payload(&serde_json::json!({
+            "label": "Glass",
+            "section": "Resonance",
+            "stories": [{
+                "id": "resonance-1000-Ignition",
+                "headline": "Market ignition"
+            }]
+        }));
+        assert_eq!(posts[0].section, "Resonance");
+        assert_eq!(posts[0].headline, "Market ignition");
+        assert_eq!(posts[0].id, "resonance-1000-Ignition");
     }
 
     #[test]
@@ -1470,10 +1753,32 @@ mod tests {
     }
 
     #[test]
+    fn post_duration_keeps_the_menu_choices() {
+        assert_eq!(normalize_post_duration(5), 5);
+        assert_eq!(normalize_post_duration(10), 10);
+        assert_eq!(normalize_post_duration(15), 15);
+        assert_eq!(normalize_post_duration(30), 30);
+        assert_eq!(normalize_post_duration(7), 15);
+    }
+
+    #[test]
     fn glass_quotes_show_only_while_glass_is_connected() {
         assert!(quote_shown(true, true));
         assert!(!quote_shown(true, false));
         assert!(!quote_shown(false, true));
+    }
+
+    #[test]
+    fn resonance_values_need_market_heat() {
+        assert_eq!(
+            resonance_values(&serde_json::json!({"heat": 12.4, "leaderHeat": 40.2})),
+            Some((12.4, 40.2))
+        );
+        assert_eq!(
+            resonance_values(&serde_json::json!({"heat": 8.0})),
+            Some((8.0, 0.0))
+        );
+        assert_eq!(resonance_values(&serde_json::json!({"leaderHeat": 9.0})), None);
     }
 
     #[test]
@@ -1504,7 +1809,8 @@ mod tests {
                 "clock".to_string(),
                 "session".to_string(),
                 "market".to_string(),
-                "relative".to_string()
+                "relative".to_string(),
+                "resonance".to_string()
             ]
         );
         assert_eq!(
@@ -1513,7 +1819,8 @@ mod tests {
                 "session".to_string(),
                 "clock".to_string(),
                 "market".to_string(),
-                "relative".to_string()
+                "relative".to_string(),
+                "resonance".to_string()
             ]
         );
     }
@@ -1527,6 +1834,28 @@ mod tests {
         assert_eq!(
             work_area_without_bar(true, false, BarEdge::Bottom, 10.0, 500.0, 478.0, 32.0),
             (10.0, 500.0)
+        );
+    }
+
+    #[test]
+    fn menu_bar_center_stays_on_its_own_screen() {
+        assert!(bar_center_on_monitor(
+            0.0, -1080.0, 1920.0, 1080.0, 0.0, -32.0, 1920.0, 32.0
+        ));
+        assert!(!bar_center_on_monitor(
+            0.0, 0.0, 1920.0, 1080.0, 0.0, -32.0, 1920.0, 32.0
+        ));
+        assert!(!bar_center_on_monitor(
+            1920.0, 0.0, 1920.0, 1080.0, 0.0, -32.0, 1920.0, 32.0
+        ));
+    }
+
+    #[test]
+    fn menu_bar_edge_follows_where_the_bar_sits() {
+        assert_eq!(edge_from_bar_on_monitor(1080.0, 0.0, 32.0), BarEdge::Top);
+        assert_eq!(
+            edge_from_bar_on_monitor(1080.0, 1048.0, 32.0),
+            BarEdge::Bottom
         );
     }
 

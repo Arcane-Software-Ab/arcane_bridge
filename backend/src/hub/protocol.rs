@@ -24,6 +24,7 @@ pub enum HubEvent {
     MarketTempChanged { temp: String },
     MarketSessionChanged { label: String },
     GlassMarketChanged { spy: f64, iwm: f64, relative: f64 },
+    GlassResonanceChanged { heat: f64, leader_heat: f64 },
     GlassStoriesChanged { stories: Vec<crate::menu_bar::GlassStory> },
     MonitorSessionChanged,
     OpenStore { category: String },
@@ -1082,6 +1083,9 @@ pub fn handle_message(ctx: &HubContext, conn: ConnId, msg: &Value) {
                     state.set_glass_resonance(payload.clone());
                 }
                 ctx.broadcast_glass_resonance();
+                if let Some((heat, leader_heat)) = crate::menu_bar::resonance_values(&payload) {
+                    (ctx.notify_event)(HubEvent::GlassResonanceChanged { heat, leader_heat });
+                }
             }
         }
         "glass.resonance.subscribe" => {
@@ -1321,6 +1325,7 @@ const FORWARD_TO_MONITOR: &[&str] = &[
     "watchlist.remove",
     "activeHero.toggle",
     "activeHero.setEnabled",
+    "manualFocus.set",
 ];
 
 const MONITOR_PUBLISH_TYPES: &[&str] = &[
@@ -1606,5 +1611,11 @@ mod tests {
             .join("\n");
         assert!(joined.contains("glass.resonance.snapshot"));
         assert!(joined.contains("\"heat\":12.4") || joined.contains("\"heat\": 12.4"));
+    }
+
+    #[test]
+    fn manual_focus_set_forwards_to_monitor() {
+        assert!(is_forward_to_monitor("manualFocus.set"));
+        assert!(!is_forward_to_monitor("watchlist.publish"));
     }
 }

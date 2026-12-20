@@ -29,6 +29,15 @@ use zone_mode::ZoneModeState;
 
 const TRAY_ID: &str = "arcane-bridge-tray";
 
+/// macOS can still point at old tray items after `set_menu`. Keep those menus alive.
+struct TrayMenuKeepAlive(Mutex<Vec<Menu<tauri::Wry>>>);
+
+fn keep_tray_menu(app: &AppHandle, menu: &Menu<tauri::Wry>) {
+    if let Ok(mut kept) = app.state::<TrayMenuKeepAlive>().0.lock() {
+        kept.push(menu.clone());
+    }
+}
+
 fn build_tray_menu(
     app: &AppHandle,
     _status: &BridgeStatus,
@@ -158,6 +167,7 @@ pub(crate) fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> R
         .status
         .clone();
     let menu = build_tray_menu(&app, &status).map_err(|error| error.to_string())?;
+    keep_tray_menu(&app, &menu);
     window
         .popup_menu_at(&menu, Position::Logical(LogicalPosition { x, y }))
         .map_err(|error| error.to_string())
@@ -179,6 +189,7 @@ fn refresh_tray_menu(app: &AppHandle, status: &BridgeStatus) {
         return;
     };
     if let Ok(menu) = build_tray_menu(app, status) {
+        keep_tray_menu(app, &menu);
         let _ = tray.set_menu(Some(menu));
     }
     let mut tip_parts: Vec<&str> = Vec::new();
@@ -289,6 +300,9 @@ fn spawn_hub_event_listener(app: AppHandle, rx: Receiver<HubEvent>) {
                 HubEvent::GlassMarketChanged { spy, iwm, relative } => {
                     menu_bar::set_glass_quotes(&handle, spy, iwm, relative);
                 }
+                HubEvent::GlassResonanceChanged { heat, leader_heat } => {
+                    menu_bar::set_glass_resonance(&handle, heat, leader_heat);
+                }
                 HubEvent::GlassStoriesChanged { stories } => {
                     menu_bar::set_glass_stories(&handle, stories);
                 }
@@ -396,11 +410,13 @@ pub fn run() {
                 Arc::new(Mutex::new(ConsoleState::new(version, initial.clone())));
             app.manage(console_state.clone());
             app.manage(menu_bar::MenuBarState::load(app.handle()));
+            app.manage(TrayMenuKeepAlive(Mutex::new(Vec::new())));
 
             spawn_status_listener(app.handle().clone(), hub_rx, console_state.clone());
             spawn_hub_event_listener(app.handle().clone(), hub_event_rx);
 
             let menu = build_tray_menu(app.handle(), &initial)?;
+            keep_tray_menu(app.handle(), &menu);
             let icon = app.default_window_icon().cloned().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "missing tray icon")
             })?;

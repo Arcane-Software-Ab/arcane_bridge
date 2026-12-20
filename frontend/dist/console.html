@@ -8,14 +8,24 @@
     <style>
       :root {
         color-scheme: dark;
-        --bg: #14161a;
-        --panel: #1c2028;
-        --border: #2a3140;
-        --text: #e8ecf4;
-        --muted: #8b95a8;
-        --accent: #5b8cff;
-        --ok: #3ecf8e;
-        --warn: #f0b429;
+        --ae-bg: #13161b;
+        --ae-panel: #1b1e25;
+        --ae-shell: #16191f;
+        --ae-elevated: #22262e;
+        --ae-border: #323842;
+        --ae-text: #e7e8ed;
+        --ae-muted: #9299a5;
+        --ae-bridge: #85b8e6;
+        --ae-success: #8fc5a6;
+        --ae-warning: #e0bb78;
+        --bg: var(--ae-bg);
+        --panel: var(--ae-panel);
+        --border: var(--ae-border);
+        --text: var(--ae-text);
+        --muted: var(--ae-muted);
+        --accent: var(--ae-bridge);
+        --ok: var(--ae-success);
+        --warn: var(--ae-warning);
       }
 
       * {
@@ -152,7 +162,7 @@
 
       #activity li {
         margin-bottom: 4px;
-        color: #c5d0e6;
+        color: var(--ae-text);
       }
     </style>
   </head>

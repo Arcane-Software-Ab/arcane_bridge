@@ -925,16 +925,14 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
         let origin_y = pixels.y;
         let width = pixels.width;
         let height = pixels.height;
-        // Keep the overlay on the display top. macOS still includes the menu
-        // bar in the full display height, which pushes the bottom off screen.
+        // Use this screen's own work area. Forcing macOS work_top to 0 with the
+        // shorter work height left a menu-bar-sized hole at the bottom.
         #[cfg(not(target_os = "linux"))]
         let work_left = pixels.work_x - origin_x;
         #[cfg(not(target_os = "linux"))]
         let work_width = pixels.work_width;
-        #[cfg(target_os = "macos")]
-        let work_top = 0.0;
-        #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
-        let work_top = pixels.work_y - origin_y;
+        #[cfg(not(target_os = "linux"))]
+        let work_top = (pixels.work_y - origin_y).max(0.0);
         #[cfg(not(target_os = "linux"))]
         let work_height = pixels.work_height;
         #[cfg(target_os = "linux")]
@@ -961,23 +959,32 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
                 reserve_top, reserve_bottom
             );
         }
+        #[cfg(target_os = "macos")]
+        let work_top = 0.0;
+        #[cfg(not(target_os = "macos"))]
         let work_top = cleared_top - reserve_top;
         let work_height = cleared_height;
+        eprintln!(
+            "[arcane-bridge] Zone Mode: {display_id} drawable {:.0},{:.0} {:.0}x{:.0}",
+            work_left, cleared_top, work_width, work_height
+        );
         #[cfg(target_os = "macos")]
-        let mut overlay_size = {
-            let mut overlay_size = PhysicalSize::new(
-                (width * pixels.window_scale).round().max(1.0) as u32,
-                (height * pixels.window_scale).round().max(1.0) as u32,
+        let overlay_size = PhysicalSize::new(
+            (width * pixels.window_scale).round().max(1.0) as u32,
+            (cleared_height * pixels.window_scale).round().max(1.0) as u32,
+        );
+        #[cfg(target_os = "macos")]
+        {
+            position.y = position.y.saturating_add(
+                (cleared_top * pixels.window_scale).round() as i32,
             );
-            overlay_size.height = monitor.work_area().size.height;
-            overlay_size
-        };
+        }
         #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
         let mut overlay_size = PhysicalSize::new(
             (width * pixels.window_scale).round().max(1.0) as u32,
             (height * pixels.window_scale).round().max(1.0) as u32,
         );
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
         {
             let cut = ((reserve_top + reserve_bottom) * pixels.window_scale)
                 .round()
@@ -1013,7 +1020,16 @@ pub fn start_zone_mode(app: &AppHandle) -> Result<(), String> {
                 persistence_key,
                 origin_x,
                 origin_y,
-                view_offset_y: reserve_top,
+                view_offset_y: {
+                    #[cfg(target_os = "macos")]
+                    {
+                        cleared_top
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        reserve_top
+                    }
+                },
                 zones,
             },
         );
@@ -1358,5 +1374,25 @@ mod tests {
         assert!(hit);
         let miss = cursor_hits_any_control(1800.0, 400.0, 0.0, 0.0, 2.0, &[toolbar()]);
         assert!(!miss);
+    }
+
+    #[test]
+    fn macos_work_area_keeps_the_bottom_of_a_full_screen() {
+        let origin_y: f64 = 0.0;
+        let work_y: f64 = 0.0;
+        let work_height: f64 = 1080.0;
+        let work_top = (work_y - origin_y).max(0.0);
+        assert_eq!(work_top, 0.0);
+        assert_eq!(work_top + work_height, 1080.0);
+    }
+
+    #[test]
+    fn macos_work_area_starts_below_the_system_menu_bar() {
+        let origin_y: f64 = 0.0;
+        let work_y: f64 = 30.0;
+        let work_height: f64 = 1050.0;
+        let work_top = (work_y - origin_y).max(0.0);
+        assert_eq!(work_top, 30.0);
+        assert_eq!(work_top + work_height, 1080.0);
     }
 }

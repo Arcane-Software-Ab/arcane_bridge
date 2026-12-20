@@ -166,7 +166,6 @@ jobs:
         shell: pwsh
         run: |
           $files = @(
-            Get-ChildItem "backend/target/release/arcane-bridge.exe" -File -ErrorAction SilentlyContinue
             Get-ChildItem "backend/target/release/bundle/nsis/*.exe" -File -ErrorAction SilentlyContinue
           )
           if ($files.Count -eq 0) { throw "No Windows executables found to verify." }

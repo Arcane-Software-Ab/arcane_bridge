@@ -426,15 +426,32 @@
       let storyTimer = null;
       let storyPlaying = false;
       let currentPost = null;
+      let storyClosing = false;
+      let paintToken = 0;
+      let paintFallbackTimer = null;
+      const SLIDE_FALLBACK_MS = 1000;
+      const WATCHDOG_CHECK_MS = 60000;
+      const WATCHDOG_SAME_POST_MS = 30000;
+      let watchdogSameTimer = null;
+      let watchdogKey = null;
 
       function paintStory(story, slide) {
         const item = document.getElementById("infobar-item");
         if (!item) return;
+        if (!slide && story && storyClosing) return;
+        const token = ++paintToken;
+        if (paintFallbackTimer) {
+          window.clearTimeout(paintFallbackTimer);
+          paintFallbackTimer = null;
+        }
+        if (!story && slide) storyClosing = true;
         const apply = () => {
+          if (token !== paintToken) return;
           item.classList.remove("slide-in", "slide-out");
           const bar = document.getElementById("infobar");
           if (!story) {
             currentPost = null;
+            storyClosing = false;
             if (bar) {
               bar.classList.remove("open");
               bar.hidden = true;
@@ -444,6 +461,7 @@
             if (window.reportMenuBarRects) window.reportMenuBarRects();
             return;
           }
+          storyClosing = false;
           currentPost = story;
           if (bar) {
             bar.classList.add("open");
@@ -491,14 +509,19 @@
         if (slide && item.textContent) {
           item.classList.remove("slide-in");
           item.classList.add("slide-out");
-          item.addEventListener(
-            "animationend",
-            function done() {
-              item.removeEventListener("animationend", done);
-              apply();
-            },
-            { once: true }
-          );
+          let settled = false;
+          const finish = () => {
+            if (settled || token !== paintToken) return;
+            settled = true;
+            item.removeEventListener("animationend", finish);
+            if (paintFallbackTimer) {
+              window.clearTimeout(paintFallbackTimer);
+              paintFallbackTimer = null;
+            }
+            apply();
+          };
+          item.addEventListener("animationend", finish, { once: true });
+          paintFallbackTimer = window.setTimeout(finish, SLIDE_FALLBACK_MS);
           return;
         }
         apply();
@@ -577,7 +600,7 @@
               currentPost.charts = post.charts;
               currentPost.label = post.label;
               currentPost.section = post.section;
-              paintStory(currentPost, false);
+              if (!storyClosing) paintStory(currentPost, false);
             }
             continue;
           }
@@ -590,6 +613,39 @@
         }
       }
       window.setGlassStories = setGlassStories;
+
+      function infobarPostVisible() {
+        const bar = document.getElementById("infobar");
+        return Boolean(currentPost && bar && !bar.hidden && bar.classList.contains("open"));
+      }
+
+      function forceWipeStuckPost() {
+        if (storyTimer) {
+          window.clearTimeout(storyTimer);
+          storyTimer = null;
+        }
+        storyClosing = false;
+        if (storyQueue.length) {
+          storyPlaying = true;
+          playNextStory();
+          return;
+        }
+        storyPlaying = false;
+        paintStory(null, false);
+      }
+
+      function checkInfobarWatchdog() {
+        if (!infobarPostVisible()) return;
+        if (watchdogSameTimer) return;
+        watchdogKey = postKey(currentPost);
+        watchdogSameTimer = window.setTimeout(() => {
+          watchdogSameTimer = null;
+          const samePost = currentPost && postKey(currentPost) === watchdogKey;
+          watchdogKey = null;
+          if (samePost && infobarPostVisible()) forceWipeStuckPost();
+        }, WATCHDOG_SAME_POST_MS);
+      }
+      window.setInterval(checkInfobarWatchdog, WATCHDOG_CHECK_MS);
 
       document.getElementById("infobar").addEventListener("click", () => {
         if (!currentPost || !currentPost.app || !currentPost.id) return;
